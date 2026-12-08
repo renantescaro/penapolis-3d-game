@@ -3,6 +3,14 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { MapData } from './mapTypes';
 import type { Channels } from './channels';
 
+/** Trecho de chão rebaixado (ex.: praça abaixo do nível da rua). */
+export interface Pit {
+  /** quanto rebaixar em (x, z), dado o relevo original ali */
+  carve(x: number, z: number, raw: number): number;
+  /** o retângulo encosta no trecho rebaixado? (a física do chão é refinada ali) */
+  touches(minX: number, minZ: number, maxX: number, maxZ: number): boolean;
+}
+
 /**
  * Relevo real (grade de alturas gerada pelo pipeline a partir do Copernicus DEM).
  * heightAt() interpola exatamente como a malha do chão é triangulada, para que ruas,
@@ -16,6 +24,7 @@ export class Terrain {
   readonly flat: boolean;
   /** altitude real (m acima do nível do mar) correspondente a y = 0 */
   readonly base: number;
+  private pit: Pit | null = null;
 
   constructor(map: MapData, private readonly channels?: Channels) {
     const t = map.terrain;
@@ -36,8 +45,19 @@ export class Terrain {
     return this.baseAt(x, z) - (this.channels?.carve(x, z) ?? 0);
   }
 
-  /** Altura do relevo sem os canais. Cada célula é dividida pela diagonal (i+1, j)–(i, j+1). */
+  /** Rebaixa o chão num trecho (a malha visual do relevo continua a original; quem rebaixa desenha o piso). */
+  setPit(p: Pit) {
+    this.pit = p;
+  }
+
+  /** Altura do relevo sem os canais (com os trechos rebaixados). */
   baseAt(x: number, z: number) {
+    const r = this.rawAt(x, z);
+    return this.pit ? r - this.pit.carve(x, z, r) : r;
+  }
+
+  /** Relevo original. Cada célula é dividida pela diagonal (i+1, j)–(i, j+1). */
+  rawAt(x: number, z: number) {
     if (this.flat) return 0;
     const fx = (x - this.origin) / this.step, fz = (z - this.origin) / this.step;
     const i = Math.max(0, Math.min(this.n - 2, Math.floor(fx)));
@@ -78,7 +98,7 @@ export class Terrain {
   /** Colisor do chão para a física. */
   collider(): RAPIER.ColliderDesc {
     if (this.flat) return RAPIER.ColliderDesc.cuboid(3000, 1, 3000).setTranslation(0, -1, 0);
-    if (this.channels?.pieces.length) return this.trimesh(); // (só com relevo; plano usa o cuboide acima)
+    if (this.channels?.pieces.length || this.pit) return this.trimesh(); // (só com relevo; plano usa o cuboide acima)
     // o heightfield do Rapier é centrado na origem e indexado como heights[j + i * n] (z varia mais rápido)
     const n = this.n;
     const heights = new Float32Array(n * n);
@@ -113,11 +133,11 @@ export class Terrain {
         }
     };
     let fineBlocks = 0;
-    const ch = this.channels!;
+    const touches = (a: number, b: number, c: number, d: number) => !!this.channels?.touches(a, b, c, d) || !!this.pit?.touches(a, b, c, d);
     for (let j = 0; j < n - 1; j++)
       for (let i = 0; i < n - 1; i++) {
         const x0 = o + i * step, z0 = o + j * step;
-        if (!ch.touches(x0, z0, x0 + step, z0 + step)) {
+        if (!touches(x0, z0, x0 + step, z0 + step)) {
           const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
           idx.push(a, c, b, b, c, d);
           continue;
@@ -126,7 +146,7 @@ export class Terrain {
         for (let q = 0; q < 4; q++)
           for (let p = 0; p < 4; p++) {
             const bx = x0 + p * B, bz = z0 + q * B;
-            const fine = ch.touches(bx, bz, bx + B, bz + B);
+            const fine = touches(bx, bz, bx + B, bz + B);
             if (fine) fineBlocks++;
             grid(bx, bz, B, fine ? Math.round(B) : 1, fine);
           }

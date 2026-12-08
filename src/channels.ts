@@ -185,27 +185,37 @@ export class Channels {
 
 export type HoleMask = NonNullable<ReturnType<Channels['mask']>>;
 
-/** Recorta (discard) o material onde a máscara de canal vale 1. Preserva um onBeforeCompile anterior. */
-export function useHoleMask(m: THREE.Material, mask: HoleMask | null) {
+/**
+ * Recorta (discard) o material onde a máscara vale 1. Preserva um onBeforeCompile anterior.
+ * `id` diferencia os nomes no shader para empilhar mais de uma máscara no mesmo material.
+ */
+export function useHoleMask(m: THREE.Material, mask: HoleMask | null, id = '') {
   if (!mask) return;
   const prev = m.onBeforeCompile;
+  const V = `vHoleXZ${id}`, T = `uHole${id}`, MN = `uHoleMin${id}`, SZ = `uHoleSize${id}`, UV = `holeUv${id}`;
   m.onBeforeCompile = (s, r) => {
     prev.call(m, s, r);
-    s.uniforms.uHole = { value: mask.tex };
-    s.uniforms.uHoleMin = { value: mask.min };
-    s.uniforms.uHoleSize = { value: mask.size };
+    s.uniforms[T] = { value: mask.tex };
+    s.uniforms[MN] = { value: mask.min };
+    s.uniforms[SZ] = { value: mask.size };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vHoleXZ;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvHoleXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      .replace('#include <common>', `#include <common>
+varying vec2 ${V};`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+${V} = (modelMatrix * vec4(transformed, 1.0)).xz;`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vHoleXZ;\nuniform sampler2D uHole;\nuniform vec2 uHoleMin;\nuniform vec2 uHoleSize;')
+      .replace('#include <common>', `#include <common>
+varying vec2 ${V};
+uniform sampler2D ${T};
+uniform vec2 ${MN};
+uniform vec2 ${SZ};`)
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
-        vec2 holeUv = (vHoleXZ - uHoleMin) / uHoleSize;
-        if (holeUv.x > 0.0 && holeUv.y > 0.0 && holeUv.x < 1.0 && holeUv.y < 1.0 && texture2D(uHole, holeUv).r > 0.5) discard;`,
+        vec2 ${UV} = (${V} - ${MN}) / ${SZ};
+        if (${UV}.x > 0.0 && ${UV}.y > 0.0 && ${UV}.x < 1.0 && ${UV}.y < 1.0 && texture2D(${T}, ${UV}).r > 0.5) discard;`,
       );
   };
-  const prevKey = prev.toString();
-  m.customProgramCacheKey = () => 'hole:' + prevKey;
+  const prevKey = m.customProgramCacheKey.call(m);
+  m.customProgramCacheKey = () => `hole${id}:` + prevKey;
 }
