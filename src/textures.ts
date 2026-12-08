@@ -28,19 +28,16 @@ export interface Textures {
 
 const SIZES = { asphalt: 4, sidewalk: 2.4, wall: 3, roof: 3, slab: 4, grass: 4, metal: 3 };
 
-const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-
-function averageLinear(img: CanvasImageSource) {
-  const c = document.createElement('canvas');
-  c.width = c.height = 32;
-  const g = c.getContext('2d')!;
-  g.drawImage(img, 0, 0, 32, 32);
-  const d = g.getImageData(0, 0, 32, 32).data;
-  const sum = [0, 0, 0];
-  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += srgbToLinear(d[i + k] / 255);
-  const n = d.length / 4;
-  return new THREE.Vector3(sum[0] / n, sum[1] / n, sum[2] / n);
-}
+/**
+ * Cor média (linear) de cada textura, medida de antemão. Antes era lida em tempo de execução com
+ * getImageData, mas alguns navegadores de celular devolvem valores alterados (proteção contra
+ * fingerprint, decodificação diferente), e como o detalhe é dividido por essa média — que tem
+ * canais muito pequenos (azul da grama ≈ 0,008) — a cena inteira estourava para amarelo.
+ */
+const AVG: Record<keyof typeof SIZES, [number, number, number]> = {
+  asphalt: [0.2394, 0.2228, 0.2116], sidewalk: [0.2085, 0.1391, 0.0865], wall: [0.6819, 0.6515, 0.6307],
+  roof: [0.3089, 0.0858, 0.0269], slab: [0.0931, 0.094, 0.0891], grass: [0.0813, 0.0484, 0.0083], metal: [0.4037, 0.4508, 0.4295],
+};
 
 export async function loadTextures(renderer: THREE.WebGLRenderer): Promise<Textures> {
   const loader = new THREE.TextureLoader();
@@ -55,7 +52,7 @@ export async function loadTextures(renderer: THREE.WebGLRenderer): Promise<Textu
   };
   const detail = async (name: keyof typeof SIZES): Promise<DetailTex> => {
     const map = await load(`${name}_color.jpg`, true);
-    return { map, avg: averageLinear(map.image as CanvasImageSource), meters: SIZES[name] };
+    return { map, avg: new THREE.Vector3(...AVG[name]), meters: SIZES[name] };
   };
   const [asphalt, asphaltNormal, sidewalk, sidewalkNormal, wall, roof, slab, grass, metal] = await Promise.all([
     detail('asphalt'), load('asphalt_normal.jpg', false), detail('sidewalk'), load('sidewalk_normal.jpg', false),
@@ -76,7 +73,7 @@ export function useDetailMap(m: THREE.Material, avg: THREE.Vector3) {
       .replace(
         '#include <map_fragment>',
         `#ifdef USE_MAP
-          diffuseColor.rgb *= texture2D(map, vMapUv).rgb / uAvg;
+          diffuseColor.rgb *= clamp(texture2D(map, vMapUv).rgb / uAvg, 0.0, 2.5);
         #endif`,
       );
   };

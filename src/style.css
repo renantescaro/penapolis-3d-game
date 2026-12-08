@@ -82,7 +82,6 @@ body.touch #touch .pedals .gas { height: 118px; width: 84px; font-size: 12px; ba
 body.touch #touch .pedals .brake { background: #a3262699; }
 body.touch #touch .tools { right: calc(10px + env(safe-area-inset-right)); top: calc(8px + env(safe-area-inset-top)); flex-wrap: wrap; justify-content: flex-end; max-width: 60vw; gap: 6px; }
 body.touch #touch .tools button { font-size: 11px; padding: 7px 9px; border-radius: 8px; }
-body.touch #touch .rotate { display: none; }
 body.touch #help { display: none; }
 body.touch #bigmap-help .desk { display: none; }
 body.touch #bigmap-help .mob { display: inline; }
@@ -108,12 +107,8 @@ body.touch #bigmap-buttons button { padding: 12px 16px; font-size: 15px; }
 body.touch #speedo { right: calc(20px + env(safe-area-inset-right)); bottom: 148px; }
 body.touch #radio { top: calc(92px + env(safe-area-inset-top)); bottom: auto; }
 
-/* celular em pé: controles menores e aviso para girar */
+/* celular em pé: controles menores */
 @media (orientation: portrait) {
-  body.touch #touch .rotate {
-    display: block; left: 50%; top: 42%; transform: translateX(-50%); pointer-events: none;
-    background: #000b; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 14px; white-space: nowrap;
-  }
   body.touch #touch .steer button { width: 68px; height: 68px; }
   body.touch #touch .pedals button { width: 60px; height: 60px; }
   body.touch #touch .pedals .gas { height: 96px; width: 68px; }

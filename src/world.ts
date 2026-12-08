@@ -162,10 +162,10 @@ function facadeMaterial(tex: Textures) {
         float sinSlope = sqrt(max(0.05, 1.0 - nrm.y * nrm.y));
         vec2 ridgeDir = normalize(vec2(-nrm.z, nrm.x) + vec2(1e-4, 0.0));
         vec2 roofUv = vec2(dot(vWPos.xz, ridgeDir), -vWPos.y / sinSlope) / uRoofM; // v desce pela água do telhado
-        vec3 dWall = texture2D(tWall, vFacade.xy / uWallM).rgb / uWallAvg;
-        vec3 dMetal = texture2D(tMetal, vFacade.xy / uMetalM).rgb / uMetalAvg;
-        vec3 dSlab = texture2D(tSlab, vWPos.xz / uSlabM).rgb / uSlabAvg;
-        vec3 dRoof = texture2D(tRoof, roofUv).rgb / uRoofAvg;
+        vec3 dWall = clamp(texture2D(tWall, vFacade.xy / uWallM).rgb / uWallAvg, 0.0, 2.5);
+        vec3 dMetal = clamp(texture2D(tMetal, vFacade.xy / uMetalM).rgb / uMetalAvg, 0.0, 2.5);
+        vec3 dSlab = clamp(texture2D(tSlab, vWPos.xz / uSlabM).rgb / uSlabAvg, 0.0, 2.5);
+        vec3 dRoof = clamp(texture2D(tRoof, roofUv).rgb / uRoofAvg, 0.0, 2.5);
         if (vFacade.x >= 0.0) {
           float u = vFacade.x, v = vFacade.y;
           int kind = int(vFacade.z + 0.5);
