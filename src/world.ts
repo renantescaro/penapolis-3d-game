@@ -9,6 +9,7 @@ import { Praca } from './praca';
 import { landmarkDecor, landmarkStyles, hipRoofTris } from './landmarks';
 import { NoveJulho } from './noveJulho';
 import { Cemiterio } from './cemiterio';
+import { Escola } from './escola';
 
 /** Altura do chão em (x, z). Definida em buildWorld a partir do relevo real. */
 let H: (x: number, z: number) => number = () => 0;
@@ -353,6 +354,8 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   landmarkDecor(map, scene, H);
   noveJulho?.build(map, scene, physics, tex, H);
   cemiterio?.build(scene, physics, tex, H);
+  const escola = Escola.find(map); // muro da E. E. Carlos Sampaio Filho
+  escola?.build(scene, physics, H);
 
   // ---------- árvores (instancing) ----------
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 2.6, 5, 1, true).translate(0, 1.3, 0);
@@ -362,7 +365,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const greens = ['#3f6b2f', '#4a7a34', '#557f3a', '#3a5f2c', '#62873f'].map(C);
   const treeChunks = new Map<string, number[]>();
   for (let i = 0; i < map.trees.length / 2; i++) {
-    if (praca?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || noveJulho?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1])) continue;
+    if (praca?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || noveJulho?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || escola?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1])) continue;
     const k = `${Math.floor(map.trees[i * 2] / CHUNK)},${Math.floor(map.trees[i * 2 + 1] / CHUNK)}`;
     if (!treeChunks.has(k)) treeChunks.set(k, []);
     treeChunks.get(k)!.push(i);
