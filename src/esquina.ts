@@ -23,9 +23,9 @@ export class Esquina {
   static find(map: MapData) {
     const X = crossing(map, 'Avenida Rui Barbosa', 'Rua Doutor Ramalho Franco');
     if (!X) return null;
-    // braço da Ramalho Franco rumo ao norte e braço da Rui Barbosa rumo ao oeste: o prédio fica entre os dois
+    // braço da Ramalho Franco rumo ao norte e braço da Rui Barbosa rumo ao leste: o prédio fica entre os dois
     const ram = armsAt(map, 'Rua Doutor Ramalho Franco', X).sort((p, q) => p[1] - q[1])[0];
-    const rui = armsAt(map, 'Avenida Rui Barbosa', X).sort((p, q) => p[0] - q[0])[0];
+    const rui = armsAt(map, 'Avenida Rui Barbosa', X).sort((p, q) => q[0] - p[0])[0];
     if (!ram || !rui) return null;
     let n: [number, number] = [-ram[1], ram[0]];
     if (n[0] * rui[0] + n[1] * rui[1] < 0) n = [-n[0], -n[1]];
