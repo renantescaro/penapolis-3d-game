@@ -293,6 +293,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const styles = landmarkStyles(map);
   cemiterio?.styles(styles);
   escola?.styles(map, styles);
+  praca?.styles(map, styles);
   const bC = new Chunked(true);
   const colV: number[] = [];
   const colI: number[] = [];
@@ -351,7 +352,8 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   physics.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(colV), new Uint32Array(colI)).setFriction(0.4));
 
   // ---------- comércios, serviços e seus modelos ----------
-  const places = new Places(cemiterio ? { ...map, places: map.places?.filter((p) => !cemiterio.hidesPlace(p.b)) } : map, scene, physics, H);
+  // placas de prédios que não são desenhados saem junto
+  const places = new Places({ ...map, places: map.places?.filter((p) => !cemiterio?.hidesPlace(p.b) && !(p.b >= 0 && styles.get(p.b)?.skip)) }, scene, physics, H);
   praca?.build(map, scene, physics, tex);
   landmarkDecor(map, scene, H);
   noveJulho?.build(map, scene, physics, tex, H);

@@ -80,7 +80,7 @@ export class Escola {
   }
 
   /** Os outros prédios do quarteirão são da escola: mesma cor e telhado. */
-  styles(map: MapData, out: Map<number, { wall?: string; roof?: string }>) {
+  styles(map: MapData, out: Map<number, { wall?: string; roof?: string; skip?: boolean }>) {
     const lot = [...LINE, [138.7, 24.3], [159.3, 24.3]].map(([u, v]) => this.w(u, v));
     map.buildings.forEach((b, i) => {
       if (out.has(i)) return;
@@ -88,7 +88,11 @@ export class Escola {
       for (let k = 0; k < b.p.length; k += 2) { cx += b.p[k]; cz += b.p[k + 1]; }
       cx /= b.p.length / 2;
       cz /= b.p.length / 2;
-      if (inside(cx, cz, lot)) out.set(i, { wall: GREEN, roof: '#b4593a' });
+      if (!inside(cx, cz, lot)) return;
+      // o prédio grande na Mário Sabino, perto da Antônio Define, não existe
+      const [u, v] = this.l(cx, cz);
+      if (u > 186 && v > 50) out.set(i, { skip: true });
+      else out.set(i, { wall: GREEN, roof: '#b4593a' });
     });
   }
 

@@ -146,6 +146,16 @@ export class Praca {
     return ring.some(([x, z]) => { const [u, v] = this.l(x, z); return insideRect(u, v, 2.5); });
   }
 
+  /** As casinhas que o mapa põe dentro da praça (ex.: a da "Praça da Bíblia") não existem: saem. */
+  styles(map: MapData, out: Map<number, { skip?: boolean }>) {
+    map.buildings.forEach((b, i) => {
+      let cx = 0, cz = 0;
+      for (let k = 0; k < b.p.length; k += 2) { cx += b.p[k]; cz += b.p[k + 1]; }
+      const [u, v] = this.l(cx / (b.p.length / 2), cz / (b.p.length / 2));
+      if (insideRect(u, v, 0)) out.set(i, { skip: true });
+    });
+  }
+
   /** Árvores do mapa que cairiam dentro da fonte ou da escadaria. */
   blocksTree(x: number, z: number) {
     const [u, v] = this.l(x, z);
