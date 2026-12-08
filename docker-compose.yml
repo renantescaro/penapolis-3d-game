@@ -6,3 +6,9 @@ services:
     ports:
       - "3042:3042"
     restart: unless-stopped
+    networks:
+      - apps-network
+
+networks:
+  apps-network:
+    external: true
