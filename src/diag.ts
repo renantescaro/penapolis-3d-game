@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Sky } from 'three/addons/objects/Sky.js';
 import { installCustomToneMapping } from './tonemap';
 
 /**
@@ -19,6 +20,8 @@ interface Test {
   tm?: THREE.ToneMapping;
   /** lê a cor linear crua num render target float (mostra NaN/Inf) */
   raw?: boolean;
+  /** mapa de ambiente: PMREM do céu (como no jogo), com ou sem o disco do sol */
+  env?: 'disco' | 'semdisco';
 }
 
 const RED = '#c0392b';
@@ -67,11 +70,32 @@ export async function runDiag() {
     { name: 'Claro: Lambert bege + sol de frente, ACES', mat: lambert('#d8cfb8'), hemi: true, sun: true, front: true, tm: THREE.ACESFilmicToneMapping },
     { name: 'Claro: Lambert vermelho + sol de frente, Custom', mat: lambert(), hemi: true, sun: true, front: true, tm: THREE.CustomToneMapping },
     { name: 'Claro: Standard bege + sol de frente, Custom', mat: () => new THREE.MeshStandardMaterial({ color: '#d8cfb8', roughness: 0.8 }), hemi: true, sun: true, front: true, tm: THREE.CustomToneMapping },
+    { name: 'Ambiente céu COM disco, Lambert, Custom', mat: lambert(), hemi: true, sun: true, env: 'disco', tm: THREE.CustomToneMapping },
+    { name: 'Ambiente céu SEM disco, Lambert, Custom', mat: lambert(), hemi: true, sun: true, env: 'semdisco', tm: THREE.CustomToneMapping },
+    { name: 'CRU ambiente céu COM disco, Lambert', mat: lambert(), hemi: true, sun: true, env: 'disco', raw: true },
+    { name: 'CRU ambiente céu SEM disco, Lambert', mat: lambert(), hemi: true, sun: true, env: 'semdisco', raw: true },
     { name: 'CRU Lambert bege + sol de frente', mat: lambert('#d8cfb8'), hemi: true, sun: true, front: true, raw: true },
     { name: 'CRU Lambert só hemisfério', mat: lambert(), hemi: true, raw: true },
     { name: 'CRU Lambert + sol', mat: lambert(), hemi: true, sun: true, raw: true },
     { name: 'CRU Lambert cinza + sol', mat: lambert('#808080'), hemi: true, sun: true, raw: true },
   ];
+
+  const envs: Record<string, THREE.Texture> = {};
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  for (const k of ['disco', 'semdisco'] as const) {
+    const sky = new Sky();
+    sky.scale.setScalar(1000);
+    const u = sky.material.uniforms;
+    u.turbidity.value = 3.5;
+    u.rayleigh.value = 1.1;
+    u.mieCoefficient.value = 0.004;
+    u.mieDirectionalG.value = 0.85;
+    u.sunPosition.value.set(-0.55, 0.85, 0.4).normalize();
+    u.showSunDisc.value = k === 'disco' ? 1 : 0;
+    const es = new THREE.Scene();
+    es.add(sky);
+    envs[k] = pmrem.fromScene(es).texture;
+  }
 
   const rows: string[] = [];
   for (const t of tests) {
@@ -89,6 +113,7 @@ export async function runDiag() {
       }
       scene.add(sun);
     }
+    if (t.env) { scene.environment = envs[t.env]; scene.environmentIntensity = 0.2; }
     if (t.fog) scene.fog = new THREE.Fog('#c3d3e0', 50, 100);
     renderer.shadowMap.enabled = !!t.shadow;
     renderer.toneMapping = t.tm ?? THREE.NoToneMapping;

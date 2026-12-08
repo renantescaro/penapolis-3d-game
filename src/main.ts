@@ -87,7 +87,11 @@ async function main() {
   // o mesmo céu vira mapa de ambiente: reflexos na pintura e nos vidros do carro
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
-  envScene.add(makeSky());
+  const envSky = makeSky();
+  // sem o disco do sol: ele tem valores HDR enormes que estouram as texturas half-float do PMREM
+  // em algumas GPUs (Samsung Xclipse) e deixavam a cidade inteira amarela
+  envSky.material.uniforms.showSunDisc.value = 0;
+  envScene.add(envSky);
   scene.environment = pmrem.fromScene(envScene).texture;
   scene.environmentIntensity = 0.2;
 
