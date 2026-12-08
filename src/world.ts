@@ -8,6 +8,7 @@ import { Channels, useHoleMask, type HoleMask, type Piece } from './channels';
 import { Praca } from './praca';
 import { landmarkDecor, landmarkStyles, hipRoofTris } from './landmarks';
 import { NoveJulho } from './noveJulho';
+import { Cemiterio } from './cemiterio';
 
 /** Altura do chão em (x, z). Definida em buildWorld a partir do relevo real. */
 let H: (x: number, z: number) => number = () => 0;
@@ -177,7 +178,9 @@ function facadeMaterial(tex: Textures) {
           vec3 col = wall;
           vec3 glass = mix(vec3(0.08, 0.11, 0.16), vec3(0.38, 0.47, 0.56), clamp(fract(v / 3.0) * 1.1 - 0.2, 0.0, 1.0));
           vec3 frame = vec3(0.9, 0.9, 0.88);
-          if (kind == 2) {
+          if (kind == 4) {
+            // liso (capelas do cemitério): só o reboco
+          } else if (kind == 2) {
             // galpão: chapa ondulada + faixa de janelas altas
             col = base * dMetal;
             float fx = mod(u, 4.0);
@@ -236,6 +239,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const praca = Praca.find(map, (x, z) => terrain.rawAt(x, z));
   if (praca) terrain.setPit(praca);
   const noveJulho = NoveJulho.find(map); // Praça 9 de Julho e a biblioteca
+  const cemiterio = Cemiterio.find(map); // Cemitério Santa Cruz
   // ruas, calçadas, prédios etc. assentam no relevo sem os canais; a física e o carro usam heightAt (com canais)
   H = (x, z) => terrain.baseAt(x, z);
   hole = channels.mask(map.radius + 600);
@@ -285,6 +289,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
 
   // ---------- prédios ----------
   const styles = landmarkStyles(map);
+  cemiterio?.styles(styles);
   const bC = new Chunked(true);
   const colV: number[] = [];
   const colI: number[] = [];
@@ -292,6 +297,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
     const ring: [number, number][] = [];
     for (let i = 0; i < b.p.length; i += 2) ring.push([b.p[i], b.p[i + 1]]);
     const st = styles.get(idx);
+    if (st?.skip) return;
     const wall = st?.wall ? C(st.wall) : pick(WALLS[b.k], idx * 7 + 1);
     const roof = st?.roof ? C(st.roof) : pick(ROOFS[b.k], idx * 13 + 5);
     const kc = st?.kind ?? KIND_CODE[b.k] ?? 3;
@@ -342,10 +348,11 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   physics.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(colV), new Uint32Array(colI)).setFriction(0.4));
 
   // ---------- comércios, serviços e seus modelos ----------
-  const places = new Places(map, scene, physics, H);
+  const places = new Places(cemiterio ? { ...map, places: map.places?.filter((p) => !cemiterio.hidesPlace(p.b)) } : map, scene, physics, H);
   praca?.build(map, scene, physics, tex);
   landmarkDecor(map, scene, H);
   noveJulho?.build(map, scene, physics, tex, H);
+  cemiterio?.build(scene, physics, tex, H);
 
   // ---------- árvores (instancing) ----------
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 2.6, 5, 1, true).translate(0, 1.3, 0);

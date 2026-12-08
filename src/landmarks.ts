@@ -13,9 +13,11 @@ import { libraryBuildings } from './noveJulho';
 export interface BuildingStyle {
   wall?: string;
   roof?: string;
+  /** não desenhar (o lugar é ocupado por um modelo próprio) */
+  skip?: boolean;
   /** laje plana mesmo sendo casa */
   flat?: boolean;
-  /** tipo de fachada no shader (0 casa, 1 loja, 2 galpão, 3 outros) */
+  /** tipo de fachada no shader (0 casa, 1 loja, 2 galpão, 3 outros, 4 liso sem janelas) */
   kind?: number;
   /** telhado de quatro águas: altura da cumeeira, recuo da cumeeira, beiral */
   hip?: { rise: number; inset: number; eave: number };
