@@ -1,0 +1,8 @@
+services:
+  penapolis:
+    build: .
+    image: penapolis-3d-game
+    container_name: penapolis-3d-game
+    ports:
+      - "3042:3042"
+    restart: unless-stopped

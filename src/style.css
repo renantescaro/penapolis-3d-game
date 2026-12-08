@@ -1,0 +1,124 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+canvas { display: block; }
+
+#loading {
+  position: fixed; inset: 0; display: grid; place-items: center; z-index: 10;
+  background: radial-gradient(circle at 50% 40%, #2b3a4a, #0d1117); color: #fff;
+}
+#loading h1 { margin: 0 0 8px; font-size: 42px; letter-spacing: 2px; }
+#loading p { margin: 0; opacity: 0.75; text-align: center; }
+
+#hud { position: fixed; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 1px 3px #000a; }
+#minimap {
+  position: absolute; left: 20px; bottom: 20px; width: 220px; height: 220px;
+  border-radius: 50%; border: 3px solid #000a; box-shadow: 0 2px 12px #0008;
+}
+#street {
+  position: absolute; left: 254px; bottom: 30px; font-size: 22px; font-weight: 700;
+  background: #0007; padding: 6px 14px; border-radius: 6px;
+}
+#speedo { position: absolute; right: 28px; bottom: 22px; text-align: right; }
+#speed { font-size: 56px; font-weight: 800; font-variant-numeric: tabular-nums; }
+#speedo small { font-size: 18px; opacity: 0.8; margin-left: 4px; }
+#help {
+  position: absolute; right: 20px; top: 16px; font-size: 13px; line-height: 1.6;
+  background: #0006; padding: 8px 12px; border-radius: 6px;
+}
+#attribution { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); font-size: 11px; opacity: 0.8; }
+
+#nav {
+  position: absolute; left: 20px; bottom: 250px; display: none; font-size: 17px; font-weight: 700;
+  background: #6a1f9acc; padding: 6px 12px; border-radius: 6px;
+}
+#toast {
+  position: absolute; left: 50%; top: 22%; transform: translateX(-50%); font-size: 28px; font-weight: 800;
+  background: #000a; padding: 12px 24px; border-radius: 8px; opacity: 0; transition: opacity 0.4s;
+}
+#bigmap { position: fixed; inset: 0; display: none; z-index: 5; background: #1e261c; cursor: crosshair; }
+#bigmap canvas { width: 100%; height: 100%; }
+#bigmap-street {
+  position: absolute; left: 0; top: 0; pointer-events: none; display: none; color: #fff; font-size: 14px;
+  font-weight: 600; background: #000b; padding: 3px 8px; border-radius: 4px; white-space: nowrap;
+}
+#bigmap-help {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); pointer-events: none; color: #fff;
+  font-size: 14px; background: #000a; padding: 8px 16px; border-radius: 6px;
+}
+
+#radio {
+  position: absolute; left: 50%; top: 18px; transform: translateX(-50%); text-align: center; pointer-events: none;
+  background: #000b; padding: 10px 22px 8px; border-radius: 10px; opacity: 0; transition: opacity 0.5s; min-width: 260px;
+}
+#radio .name { font-size: 22px; font-weight: 800; letter-spacing: 0.5px; }
+#radio .meta { font-size: 13px; opacity: 0.85; margin-top: 2px; }
+#radio .dots { margin-top: 7px; display: flex; gap: 7px; justify-content: center; }
+#radio .dot { width: 9px; height: 9px; border-radius: 50%; opacity: 0.4; }
+#radio .dot.on { opacity: 1; transform: scale(1.35); box-shadow: 0 0 6px #fff8; }
+
+#fps { position: absolute; right: 20px; top: 132px; font-size: 11px; opacity: 0.75; background: #0005; padding: 2px 6px; border-radius: 4px; }
+
+/* ---------- botões do mapa grande ---------- */
+#bigmap-buttons { position: absolute; right: 16px; top: 16px; display: flex; gap: 8px; }
+#bigmap-buttons button, #touch button {
+  font: 700 14px system-ui, sans-serif; color: #fff; background: #000a; border: 2px solid #fff4; border-radius: 10px;
+  padding: 10px 14px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#bigmap-help .mob { display: none; }
+
+/* ---------- controles de toque ---------- */
+#touch { display: none; }
+body.touch { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+body.touch #touch { display: block; position: fixed; inset: 0; z-index: 4; pointer-events: none; }
+body.touch #touch > div { position: absolute; display: flex; gap: 10px; pointer-events: auto; }
+body.touch #touch button { background: #0007; border-color: #fff5; }
+body.touch #touch button.on { background: #fff4; border-color: #fff; transform: scale(0.96); }
+body.touch #touch .steer { left: calc(14px + env(safe-area-inset-left)); bottom: calc(16px + env(safe-area-inset-bottom)); }
+body.touch #touch .steer button { width: 84px; height: 84px; border-radius: 50%; font-size: 30px; padding: 0; }
+body.touch #touch .pedals { right: calc(14px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); align-items: flex-end; }
+body.touch #touch .pedals button { width: 74px; height: 74px; font-size: 11px; padding: 0; border-radius: 16px; }
+body.touch #touch .pedals .gas { height: 118px; width: 84px; font-size: 12px; background: #1f7a3a99; }
+body.touch #touch .pedals .brake { background: #a3262699; }
+body.touch #touch .tools { right: calc(10px + env(safe-area-inset-right)); top: calc(8px + env(safe-area-inset-top)); flex-wrap: wrap; justify-content: flex-end; max-width: 60vw; gap: 6px; }
+body.touch #touch .tools button { font-size: 11px; padding: 7px 9px; border-radius: 8px; }
+body.touch #touch .rotate { display: none; }
+body.touch #help { display: none; }
+body.touch #bigmap-help .desk { display: none; }
+body.touch #bigmap-help .mob { display: inline; }
+body.touch #bigmap-buttons button { padding: 12px 16px; font-size: 15px; }
+
+/* HUD compacto em telas pequenas (e sempre no toque) */
+@media (max-width: 900px), (max-height: 520px) {
+  #minimap { width: 120px; height: 120px; left: 12px; bottom: auto; top: calc(10px + env(safe-area-inset-top)); border-width: 2px; }
+  #street { left: 140px; bottom: auto; top: calc(14px + env(safe-area-inset-top)); font-size: 14px; padding: 4px 10px; max-width: 34vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #nav { left: 140px; bottom: auto; top: calc(48px + env(safe-area-inset-top)); font-size: 13px; padding: 4px 10px; }
+  #speedo { right: 20px; bottom: 150px; }
+  #speed { font-size: 36px; }
+  #speedo small { font-size: 13px; }
+  #toast { font-size: 18px; padding: 8px 16px; top: 30%; max-width: 80vw; text-align: center; }
+  #radio { top: auto; bottom: 14px; min-width: 200px; padding: 6px 14px 6px; }
+  #radio .name { font-size: 16px; }
+  #radio .meta { font-size: 11px; }
+  #attribution { font-size: 8px; bottom: 1px; max-width: 46vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #fps { top: auto; bottom: 4px; right: 8px; }
+  #help { font-size: 11px; padding: 6px 8px; }
+  #loading h1 { font-size: 30px; }
+}
+body.touch #speedo { right: calc(20px + env(safe-area-inset-right)); bottom: 148px; }
+body.touch #radio { top: calc(92px + env(safe-area-inset-top)); bottom: auto; }
+
+/* celular em pé: controles menores e aviso para girar */
+@media (orientation: portrait) {
+  body.touch #touch .rotate {
+    display: block; left: 50%; top: 42%; transform: translateX(-50%); pointer-events: none;
+    background: #000b; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 14px; white-space: nowrap;
+  }
+  body.touch #touch .steer button { width: 68px; height: 68px; }
+  body.touch #touch .pedals button { width: 60px; height: 60px; }
+  body.touch #touch .pedals .gas { height: 96px; width: 68px; }
+  body.touch #speedo { bottom: 120px; }
+  body.touch #touch .tools { max-width: 52vw; }
+  body.touch #street { left: 12px; top: calc(140px + env(safe-area-inset-top)); max-width: 60vw; }
+  body.touch #nav { left: 12px; top: calc(176px + env(safe-area-inset-top)); }
+}

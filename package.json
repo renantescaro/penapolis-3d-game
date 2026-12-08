@@ -1,0 +1,28 @@
+{
+  "name": "game-penapolis",
+  "version": "1.0.0",
+  "description": "Jogo 3D de mundo aberto no navegador com o mapa real de Penápolis-SP",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "map:fetch": "node scripts/fetch-osm.mjs",
+    "map:build": "node scripts/build-map.mjs",
+    "map": "npm run map:fetch && npm run map:buildings && npm run map:dem && npm run map:ibge && npm run map:build",
+    "map:buildings": "node scripts/fetch-overture.mjs",
+    "map:dem": "node scripts/fetch-dem.mjs",
+    "map:ibge": "node scripts/fetch-ibge.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "geotiff": "^3.0.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "private": true
+}

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d1117" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Penápolis</title>
+  </head>
+  <body>
+    <div id="loading">
+      <div>
+        <h1>PENÁPOLIS</h1>
+        <p id="loading-msg">Carregando...</p>
+      </div>
+    </div>
+    <div id="hud">
+      <canvas id="minimap" width="220" height="220"></canvas>
+      <div id="nav"></div>
+      <div id="street">—</div>
+      <div id="speedo"><span id="speed">0</span><small>km/h</small></div>
+      <div id="help">
+        <b>W/↑</b> acelerar · <b>S/↓</b> freio/ré<br />
+        <b>A/D</b> virar · <b>Espaço</b> freio de mão<br />
+        <b>R</b> desvirar o carro · <b>C</b> câmera aérea<br />
+        <b>M</b> mapa / GPS · <b>Q/E</b> rádio · <b>H</b> buzina<br />
+        <b>V</b> distância de visão · <b>G</b> gráficos
+      </div>
+      <div id="radio"></div>
+      <div id="fps"></div>
+      <div id="attribution"></div>
+      <div id="toast"></div>
+    </div>
+    <!-- controles de toque (só aparecem em celular/tablet) -->
+    <div id="touch">
+      <div class="steer">
+        <button data-key="KeyA" aria-label="Virar à esquerda">◀</button>
+        <button data-key="KeyD" aria-label="Virar à direita">▶</button>
+      </div>
+      <div class="pedals">
+        <button data-key="Space" class="hb">FREIO<br />DE MÃO</button>
+        <button data-key="KeyS" class="brake">FREIO<br />RÉ</button>
+        <button data-key="KeyW" class="gas">ACELERAR</button>
+      </div>
+      <div class="tools">
+        <button data-key="KeyM">MAPA</button>
+        <button data-key="KeyE">RÁDIO</button>
+        <button data-key="KeyH">BUZINA</button>
+        <button data-key="KeyC">CÂMERA</button>
+        <button data-key="KeyR">DESVIRAR</button>
+        <button data-key="KeyG">GRÁFICOS</button>
+      </div>
+      <div class="rotate">Gire o celular para jogar deitado</div>
+    </div>
+    <div id="bigmap">
+      <canvas></canvas>
+      <div id="bigmap-street"></div>
+      <div id="bigmap-help">
+        <span class="desk"><b>Clique</b> marca o destino · <b>Botão direito</b> limpa · <b>Roda</b> zoom · <b>Arrastar</b> move · <b>M</b>/<b>Esc</b> fecha</span>
+        <span class="mob"><b>Toque</b> marca o destino · <b>Arraste</b> move · <b>Pinça</b> zoom</span>
+      </div>
+      <div id="bigmap-buttons">
+        <button id="bigmap-clear">Limpar destino</button>
+        <button data-key="KeyM">Fechar</button>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
