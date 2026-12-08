@@ -33,7 +33,32 @@ async function main() {
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.NeutralToneMapping;
+  // Tone mapping "Neutral" (Khronos PBR Neutral) reescrito sem desvios e protegido contra NaN/divisão por zero:
+  // a versão do three deixava tudo que é iluminado pelo sol amarelo puro em algumas GPUs de celular
+  // (ex.: Samsung Xclipse, Galaxy S25 FE). ?tm=none|aces|neutral troca, para diagnóstico.
+  THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
+    /vec3 CustomToneMapping( vec3 color ) {[^}]*}/,
+    `vec3 CustomToneMapping( vec3 color ) {
+      const float S = 0.76;
+      const float D = 0.15;
+      vec3 c = max( color * toneMappingExposure, vec3( 0.0 ) );
+      float x = min( c.r, min( c.g, c.b ) );
+      float offset = mix( x - 6.25 * x * x, 0.04, step( 0.08, x ) );
+      c -= offset;
+      float peak = max( max( c.r, max( c.g, c.b ) ), 1e-4 );
+      float d = 1.0 - S;
+      float newPeak = 1.0 - d * d / max( peak + d - S, 1e-4 );
+      float g = 1.0 - 1.0 / ( D * max( peak - newPeak, 0.0 ) + 1.0 );
+      vec3 compressed = mix( c * ( newPeak / peak ), vec3( newPeak ), g );
+      return clamp( mix( c, compressed, step( S, peak ) ), 0.0, 1.0 );
+    }`,
+  );
+  const tmParam = new URLSearchParams(location.search).get('tm');
+  renderer.toneMapping =
+    tmParam === 'none' ? THREE.NoToneMapping
+    : tmParam === 'aces' ? THREE.ACESFilmicToneMapping
+    : tmParam === 'neutral' ? THREE.NeutralToneMapping
+    : THREE.CustomToneMapping;
   document.body.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
