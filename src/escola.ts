@@ -16,16 +16,20 @@ import { crossing, Parts } from './praca';
 type H = (x: number, z: number) => number;
 type UV = [number, number];
 
-/** Contorno do muro (u, v), aberto: começa na quina da fachada e termina encostado no prédio do lado da praça. */
-const LINE: UV[] = [[158.9, 24.3], [174, 24.3], [189.6, 24.3], [189.6, 97.2], [138.7, 97.2], [138.7, 76]];
+/**
+ * Contorno do muro (u, v), aberto: a escola ocupa o quarteirão inteiro menos a praça. Começa na mureta da
+ * praça na Eduardo de Castilho, segue rente à calçada pela Mário Sabino e pela Antônio Define e volta à
+ * praça, fechando entre ela e o fundo do prédio.
+ */
+const LINE: UV[] = [[159.3, 7.2], [222.5, 8.5], [220.6, 97.25], [138.7, 97.25], [138.7, 76]];
 /** Portões: lado (índice do vértice inicial), faixa de u ou v, se é de carro (alto) */
 const GATES = [
-  { edge: 0, a: 162.5, b: 167.5 },
-  { edge: 0, a: 169.5, b: 172.5 },
-  { edge: 3, a: 166, b: 171 },
+  { edge: 0, a: 166, b: 171 },
+  { edge: 0, a: 173, b: 176 },
+  { edge: 2, a: 166, b: 171 },
 ];
-/** Trecho com alambrado por cima (lado da frente). */
-const FENCE_EDGES = new Set([0, 1]);
+/** Trecho com alambrado por cima: frente, perto da praça (a quadra fica atrás). */
+const fenceAt = (edge: number, along: number) => edge === 0 && along < 192;
 const WALL_H = 2.4;
 const GREEN = '#bcd8b2', DARK = '#3f6e3c', GATE = '#4b545c', CAP = '#d9e6d2';
 
@@ -61,7 +65,7 @@ export class Escola {
       for (let i = 0; i < b.p.length; i += 2) {
         ring.push([b.p[i], b.p[i + 1]]);
         const [u, v] = this.l(b.p[i], b.p[i + 1]);
-        if (u > 120 && u < 210 && v > 10 && v < 110) close = true;
+        if (u > 120 && u < 240 && v > 0 && v < 110) close = true;
       }
       if (close) this.near.push(ring);
     }
@@ -73,6 +77,19 @@ export class Escola {
   l(x: number, z: number): [number, number] {
     const dx = x - this.ox, dz = z - this.oz;
     return [dx * this.ux + dz * this.uz, dx * this.nx + dz * this.nz];
+  }
+
+  /** Os outros prédios do quarteirão são da escola: mesma cor e telhado. */
+  styles(map: MapData, out: Map<number, { wall?: string; roof?: string }>) {
+    const lot = [...LINE, [138.7, 24.3], [159.3, 24.3]].map(([u, v]) => this.w(u, v));
+    map.buildings.forEach((b, i) => {
+      if (out.has(i)) return;
+      let cx = 0, cz = 0;
+      for (let k = 0; k < b.p.length; k += 2) { cx += b.p[k]; cz += b.p[k + 1]; }
+      cx /= b.p.length / 2;
+      cz /= b.p.length / 2;
+      if (inside(cx, cz, lot)) out.set(i, { wall: GREEN, roof: '#b4593a' });
+    });
   }
 
   /** Árvores do mapa que nasceriam dentro do muro. */
@@ -131,7 +148,7 @@ export class Escola {
           box(mx, (g + base + 0.45) / 2, mz, len + 0.27, base + 0.45 - g, 0.29, yaw, DARK); // barrado
           box(mx, top + 0.05, mz, len + 0.3, 0.1, 0.36, yaw, CAP);
           collide(mx, (g + top) / 2, mz, len / 2 + 0.1, (top - g) / 2, 0.15, yaw);
-          if (FENCE_EDGES.has(e)) fence.push(x0, z0, x1, z1, top);
+          if (fenceAt(e, along((f0 + f1) / 2))) fence.push(x0, z0, x1, z1, top);
         } else if (kind === 'gate') {
           // portão de chapa entre dois pilares, um pouco recuado
           const gh = WALL_H - 0.2;

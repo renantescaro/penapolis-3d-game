@@ -241,6 +241,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   if (praca) terrain.setPit(praca);
   const noveJulho = NoveJulho.find(map); // Praça 9 de Julho e a biblioteca
   const cemiterio = Cemiterio.find(map); // Cemitério Santa Cruz
+  const escola = Escola.find(map); // muro da E. E. Carlos Sampaio Filho (quarteirão inteiro)
   // ruas, calçadas, prédios etc. assentam no relevo sem os canais; a física e o carro usam heightAt (com canais)
   H = (x, z) => terrain.baseAt(x, z);
   hole = channels.mask(map.radius + 600);
@@ -291,6 +292,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   // ---------- prédios ----------
   const styles = landmarkStyles(map);
   cemiterio?.styles(styles);
+  escola?.styles(map, styles);
   const bC = new Chunked(true);
   const colV: number[] = [];
   const colI: number[] = [];
@@ -354,7 +356,6 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   landmarkDecor(map, scene, H);
   noveJulho?.build(map, scene, physics, tex, H);
   cemiterio?.build(scene, physics, tex, H);
-  const escola = Escola.find(map); // muro da E. E. Carlos Sampaio Filho
   escola?.build(scene, physics, H);
 
   // ---------- árvores (instancing) ----------
