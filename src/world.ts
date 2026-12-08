@@ -7,6 +7,7 @@ import { Places } from './places';
 import { Channels, useHoleMask, type HoleMask, type Piece } from './channels';
 import { Praca } from './praca';
 import { landmarkDecor, landmarkStyles, hipRoofTris } from './landmarks';
+import { NoveJulho } from './noveJulho';
 
 /** Altura do chão em (x, z). Definida em buildWorld a partir do relevo real. */
 let H: (x: number, z: number) => number = () => 0;
@@ -234,6 +235,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   // Praça Carlos Sampaio Filho: piso abaixo da Av. Eduardo de Castilho (muda a altura do chão ali)
   const praca = Praca.find(map, (x, z) => terrain.rawAt(x, z));
   if (praca) terrain.setPit(praca);
+  const noveJulho = NoveJulho.find(map); // Praça 9 de Julho e a biblioteca
   // ruas, calçadas, prédios etc. assentam no relevo sem os canais; a física e o carro usam heightAt (com canais)
   H = (x, z) => terrain.baseAt(x, z);
   hole = channels.mask(map.radius + 600);
@@ -292,7 +294,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
     const st = styles.get(idx);
     const wall = st?.wall ? C(st.wall) : pick(WALLS[b.k], idx * 7 + 1);
     const roof = st?.roof ? C(st.roof) : pick(ROOFS[b.k], idx * 13 + 5);
-    const kc = KIND_CODE[b.k] ?? 3;
+    const kc = st?.kind ?? KIND_CODE[b.k] ?? 3;
     // em terreno inclinado: base enterrada abaixo do ponto mais baixo, altura contada do ponto mais alto
     let gmin = Infinity, gmax = -Infinity;
     for (const [x, z] of ring) { const g = H(x, z); gmin = Math.min(gmin, g); gmax = Math.max(gmax, g); }
@@ -322,7 +324,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
     // telhado: duas águas para casas retangulares, laje plana para o resto
     if (st?.hip) {
       for (const [a, b2, c] of hipRoofTris(ring, h, st.hip)) bB.triAway(a, b2, c, [ring[0][0], h - 100, ring[0][1]], roof);
-    } else if (b.k === 'house' && ring.length === 4) {
+    } else if (b.k === 'house' && ring.length === 4 && !st?.flat) {
       gableRoof(bB, ring, h, y0, 1.1 + hash(idx) * 0.9, roof, wall);
     } else {
       const v2 = ring.map(([x, z]) => new THREE.Vector2(x, z));
@@ -343,6 +345,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const places = new Places(map, scene, physics, H);
   praca?.build(map, scene, physics, tex);
   landmarkDecor(map, scene, H);
+  noveJulho?.build(map, scene, physics, tex, H);
 
   // ---------- árvores (instancing) ----------
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 2.6, 5, 1, true).translate(0, 1.3, 0);
@@ -352,7 +355,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const greens = ['#3f6b2f', '#4a7a34', '#557f3a', '#3a5f2c', '#62873f'].map(C);
   const treeChunks = new Map<string, number[]>();
   for (let i = 0; i < map.trees.length / 2; i++) {
-    if (praca?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1])) continue;
+    if (praca?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || noveJulho?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1])) continue;
     const k = `${Math.floor(map.trees[i * 2] / CHUNK)},${Math.floor(map.trees[i * 2 + 1] / CHUNK)}`;
     if (!treeChunks.has(k)) treeChunks.set(k, []);
     treeChunks.get(k)!.push(i);

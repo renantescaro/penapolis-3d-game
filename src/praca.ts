@@ -36,7 +36,7 @@ const insideRect = (u: number, v: number, m: number) =>
   (u >= 7 - m && u <= 159 + m && v >= 7 - m && v <= 24 + m) || (u >= 7 - m && u <= 138 + m && v >= 7 - m && v <= 97 + m);
 
 /** Vértice compartilhado por duas ruas (o cruzamento). */
-function crossing(map: MapData, a: string, b: string) {
+export function crossing(map: MapData, a: string, b: string) {
   const pts = new Map<string, [number, number]>();
   for (const r of map.roads) if (r.n === a) for (let i = 0; i < r.p.length; i += 2) pts.set(`${r.p[i]},${r.p[i + 1]}`, [r.p[i], r.p[i + 1]]);
   for (const r of map.roads) if (r.n === b) for (let i = 0; i < r.p.length; i += 2) { const k = pts.get(`${r.p[i]},${r.p[i + 1]}`); if (k) return k; }
@@ -44,7 +44,7 @@ function crossing(map: MapData, a: string, b: string) {
 }
 
 /** Peças coloridas que viram uma única malha (como em places.ts). */
-class Parts {
+export class Parts {
   private geos: THREE.BufferGeometry[] = [];
   private pos: number[] = [];
   private col: number[] = [];
@@ -532,24 +532,27 @@ export class Praca {
     // palmeiras imperiais
     for (let k = 0; k < 4; k++) {
       const p = place((k / 4) * Math.PI * 2 + Math.PI / 4, 8.2);
-      const H = 8.5 + (k % 2) * 1.5;
-      parts.add(new THREE.CylinderGeometry(0.17, 0.27, H, 8), '#8c8577', m4.makeTranslation(p.x, p.y + H / 2, p.z));
-      parts.add(new THREE.CylinderGeometry(0.2, 0.19, 1.2, 8), '#5f7d3a', m4.makeTranslation(p.x, p.y + H + 0.4, p.z)); // palmito
-      for (let f = 0; f < 12; f++) {
-        const a = (f / 12) * Math.PI * 2 + k;
-        const r1 = new THREE.Matrix4().makeRotationY(a);
-        // folha em dois trechos: o primeiro sobe pouco, o segundo cai
-        const seg = (len: number, pitch: number, ox: number, oy: number, wid: number) => {
-          const g = new THREE.BoxGeometry(len, 0.05, wid).translate(len / 2, 0, 0);
-          const m = new THREE.Matrix4().makeTranslation(p.x, p.y + H + 0.9, p.z).multiply(r1)
-            .multiply(new THREE.Matrix4().makeTranslation(ox, oy, 0))
-            .multiply(new THREE.Matrix4().makeRotationZ(pitch));
-          parts.add(g, f % 2 ? '#4e7a2e' : '#5d8a36', m);
-        };
-        seg(2.1, 0.5, 0, 0, 0.6);
-        seg(2.5, -0.45, 2.1 * Math.cos(0.5), 2.1 * Math.sin(0.5), 0.5);
-      }
-      physics.createCollider(RAPIER.ColliderDesc.cylinder(H / 2, 0.25).setTranslation(p.x, p.y + H / 2, p.z));
+      palm(parts, physics, p.x, p.y, p.z, 8.5 + (k % 2) * 1.5, k);
     }
   }
+}
+
+/** Palmeira imperial: tronco liso, palmito verde e folhas em dois trechos (sobe e cai). */
+export function palm(parts: Parts, physics: RAPIER.World, x: number, y: number, z: number, H: number, seed: number) {
+  const m4 = new THREE.Matrix4();
+  parts.add(new THREE.CylinderGeometry(0.17, 0.27, H, 8), '#8c8577', m4.makeTranslation(x, y + H / 2, z));
+  parts.add(new THREE.CylinderGeometry(0.2, 0.19, 1.2, 8), '#5f7d3a', m4.makeTranslation(x, y + H + 0.4, z)); // palmito
+  for (let f = 0; f < 12; f++) {
+    const r1 = new THREE.Matrix4().makeRotationY((f / 12) * Math.PI * 2 + seed);
+    const seg = (len: number, pitch: number, ox: number, oy: number, wid: number) => {
+      const g = new THREE.BoxGeometry(len, 0.05, wid).translate(len / 2, 0, 0);
+      const m = new THREE.Matrix4().makeTranslation(x, y + H + 0.9, z).multiply(r1)
+        .multiply(new THREE.Matrix4().makeTranslation(ox, oy, 0))
+        .multiply(new THREE.Matrix4().makeRotationZ(pitch));
+      parts.add(g, f % 2 ? '#4e7a2e' : '#5d8a36', m);
+    };
+    seg(2.1, 0.5, 0, 0, 0.6);
+    seg(2.5, -0.45, 2.1 * Math.cos(0.5), 2.1 * Math.sin(0.5), 0.5);
+  }
+  physics.createCollider(RAPIER.ColliderDesc.cylinder(H / 2, 0.25).setTranslation(x, y + H / 2, z));
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { MapData } from './mapTypes';
+import { libraryBuildings } from './noveJulho';
 
 /**
  * Prédios conhecidos com a aparência das fotos (pasta exemplos/):
@@ -12,6 +13,10 @@ import type { MapData } from './mapTypes';
 export interface BuildingStyle {
   wall?: string;
   roof?: string;
+  /** laje plana mesmo sendo casa */
+  flat?: boolean;
+  /** tipo de fachada no shader (0 casa, 1 loja, 2 galpão, 3 outros) */
+  kind?: number;
   /** telhado de quatro águas: altura da cumeeira, recuo da cumeeira, beiral */
   hip?: { rise: number; inset: number; eave: number };
 }
@@ -33,6 +38,7 @@ export function landmarkStyles(map: MapData) {
   if (school >= 0) out.set(school, { wall: '#bcd8b2', roof: '#b4593a', hip: { rise: 2.2, inset: 4.5, eave: 0.8 } });
   const oceu = OCEU(map);
   if (oceu >= 0) out.set(oceu, { wall: '#f3f3ef', roof: '#b9b9b4' });
+  for (const b of libraryBuildings(map)) out.set(b, { wall: '#eef2f6', roof: '#c4c4bf', flat: true, kind: 3 });
   return out;
 }
 
