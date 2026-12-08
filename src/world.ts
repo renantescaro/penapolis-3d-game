@@ -274,9 +274,57 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const curbColor = C('#dcdad4');
   const yellow = C('#e3b631');
   const white = C('#e8e8e2');
+  // ruas de carro numa grade, para saber se um caminho (calçadão, trilha) passa por cima do asfalto
+  const PATHS = new Set(['footway', 'path', 'pedestrian', 'steps']);
+  const carGrid = new Map<string, [number, number, number, number, number][]>();
+  for (const r of map.roads) {
+    if (PATHS.has(r.t) || r.t === 'cycleway') continue;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const seg: [number, number, number, number, number] = [r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3], r.w / 2];
+      const x0 = Math.floor(Math.min(seg[0], seg[2]) / 40), x1 = Math.floor(Math.max(seg[0], seg[2]) / 40);
+      const z0 = Math.floor(Math.min(seg[1], seg[3]) / 40), z1 = Math.floor(Math.max(seg[1], seg[3]) / 40);
+      for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+        const k = `${gx},${gz}`;
+        if (!carGrid.has(k)) carGrid.set(k, []);
+        carGrid.get(k)!.push(seg);
+      }
+    }
+  }
+  const onAsphalt = (x: number, z: number, m: number) => {
+    for (const [ax, az, bx, bz, hw] of carGrid.get(`${Math.floor(x / 40)},${Math.floor(z / 40)}`) ?? []) {
+      const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < hw + m) return true;
+    }
+    return false;
+  };
+  /** pedaços do caminho fora do asfalto (amostrados a cada ~1 m) */
+  const offAsphalt = (p: number[], m: number) => {
+    const runs: number[][] = [];
+    let cur: number[] = [];
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const L = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]), k = Math.max(1, Math.ceil(L));
+      for (let j = i === 0 ? 0 : 1; j <= k; j++) {
+        const x = p[i] + ((p[i + 2] - p[i]) * j) / k, z = p[i + 1] + ((p[i + 3] - p[i + 1]) * j) / k;
+        if (onAsphalt(x, z, m)) { if (cur.length >= 4) runs.push(cur); cur = []; }
+        else cur.push(x, z);
+      }
+    }
+    if (cur.length >= 4) runs.push(cur);
+    return runs;
+  };
   for (const r of map.roads) {
     const col = C(ROAD_COLOR[r.t] ?? '#55565a');
     const [sx, sz] = [r.p[0], r.p[1]];
+    if (r.t === 'cycleway') {
+      // ciclovia: faixa vermelha pintada um pouco acima do asfalto (quando corre junto da rua não pisca com ele)
+      ribbon(markC.at(sx, sz), r.p, r.w / 2, 0.1, col, true);
+      continue;
+    }
+    if (PATHS.has(r.t)) {
+      // calçadão/trilha: some onde passa por cima do asfalto
+      for (const run of offAsphalt(r.p, r.w / 2 - 0.3)) ribbon(roadC.at(run[0], run[1]), run, r.w / 2, 0.08, col, true);
+      continue;
+    }
     if (SIDEWALK_TYPES.has(r.t)) {
       // só as faixas laterais (o meio fica embaixo da rua); meio-fio e calçada lado a lado, sem sobrepor
       ribbon(sidewalkC.at(sx, sz), r.p, r.w / 2 + SIDEWALK, 0.05, swColor, true, r.w / 2 + 0.25);
