@@ -13,6 +13,8 @@ import { Escola } from './escola';
 import { Matriz } from './matriz';
 import { Nac } from './nac';
 import { Esquina } from './esquina';
+import { Terminal } from './terminal';
+import { Clube, GeneralCar, Penasoft } from './lojas';
 
 /** Altura do chão em (x, z). Definida em buildWorld a partir do relevo real. */
 let H: (x: number, z: number) => number = () => 0;
@@ -246,7 +248,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const cemiterio = Cemiterio.find(map); // Cemitério Santa Cruz
   const escola = Escola.find(map); // muro da E. E. Carlos Sampaio Filho (quarteirão inteiro)
   // prédios feitos à mão a partir das fotos de exemplos/
-  const marcos = [Matriz.find(map), Nac.find(map), Esquina.find(map)].filter((m) => m !== null);
+  const marcos = [Matriz.find(map), Nac.find(map), Esquina.find(map), Terminal.find(map), Clube.find(map), GeneralCar.find(map), Penasoft.find(map)].filter((m) => m !== null);
   // ruas, calçadas, prédios etc. assentam no relevo sem os canais; a física e o carro usam heightAt (com canais)
   H = (x, z) => terrain.baseAt(x, z);
   hole = channels.mask(map.radius + 600);

@@ -67,6 +67,15 @@ export class Kit {
     this.parts.add(new THREE.BoxGeometry(len + d * 0.5, h, d), color, new THREE.Matrix4().makeTranslation(x, y, z).multiply(new THREE.Matrix4().makeRotationY(yaw)));
     if (solid) this.physics.createCollider(RAPIER.ColliderDesc.cuboid(len / 2, h / 2, d / 2).setTranslation(x, y, z).setRotation(new THREE.Quaternion().setFromAxisAngle(UP, yaw)));
   }
+  /** Tubo fino entre dois pontos 3D (s, y, t) — treliças, corrimãos inclinados. */
+  tube(s0: number, y0: number, t0: number, s1: number, y1: number, t1: number, r: number, color: string) {
+    const [x0, z0] = this.f.w(s0, t0), [x1, z1] = this.f.w(s1, t1);
+    const a = new THREE.Vector3(x0, y0, z0), b = new THREE.Vector3(x1, y1, z1);
+    const d = b.clone().sub(a), L = d.length();
+    const q = new THREE.Quaternion().setFromUnitVectors(UP, d.normalize());
+    const m = new THREE.Matrix4().compose(a.clone().add(b).multiplyScalar(0.5), q, new THREE.Vector3(1, 1, 1));
+    this.parts.add(new THREE.CylinderGeometry(r, r, L, 4, 1, true), color, m);
+  }
   finish(scene: THREE.Scene) {
     const m = this.parts.mesh(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     if (m) { m.castShadow = m.receiveShadow = true; this.group.add(m); }
@@ -203,4 +212,36 @@ export function cross(kit: Kit, s: number, y: number, t: number, H = 1.8, color 
   kit.box(s, y + H / 2, t, 0.14, H, 0.14, color);
   kit.box(s, y + H * 0.68, t, H * 0.5, 0.14, 0.14, color);
   kit.box(s, y + H * 0.68, t, 0.14, 0.14, H * 0.5, color);
+}
+
+/** Referencial a partir de uma aresta do prédio: origem no meio dela, t para fora, +s à direita de quem olha a fachada. */
+export function edgeFrame(map: MapData, b: number, i: number) {
+  const p = map.buildings[b].p, n = p.length / 2, j = (i + 1) % n;
+  const L = Math.hypot(p[j * 2] - p[i * 2], p[j * 2 + 1] - p[i * 2 + 1]);
+  const mx = (p[j * 2] + p[i * 2]) / 2, mz = (p[j * 2 + 1] + p[i * 2 + 1]) / 2;
+  const c = centroid(map, b);
+  let nx = -(p[j * 2 + 1] - p[i * 2 + 1]) / L, nz = (p[j * 2] - p[i * 2]) / L;
+  if ((c[0] - mx) * nx + (c[1] - mz) * nz > 0) { nx = -nx; nz = -nz; }
+  return { f: new Frame([mx, mz], [nz, -nx], [nx, nz]), len: L };
+}
+
+/** Arestas do prédio: comprimento e meio. */
+export function edges(map: MapData, b: number) {
+  const p = map.buildings[b].p, n = p.length / 2;
+  return Array.from({ length: n }, (_, i) => {
+    const j = (i + 1) % n;
+    return { i, len: Math.hypot(p[j * 2] - p[i * 2], p[j * 2 + 1] - p[i * 2 + 1]), mid: [(p[j * 2] + p[i * 2]) / 2, (p[j * 2 + 1] + p[i * 2 + 1]) / 2] as XZ };
+  });
+}
+
+/** Ruído claro/escuro sobre uma cor (piso de concreto, cascalho). */
+export function grain(color: string, size: number, amount = 0.25) {
+  return paint(size, size, 48, (g) => {
+    const c = new THREE.Color(color), img = g.createImageData(g.canvas.width, g.canvas.height);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const n = 1 - amount / 2 + amount * ((((i / 4) * 7919 + (i / 4) * (i / 4) * 31) % 101) / 101);
+      img.data[i] = c.r * 255 * n; img.data[i + 1] = c.g * 255 * n; img.data[i + 2] = c.b * 255 * n; img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+  });
 }
