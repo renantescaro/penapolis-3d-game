@@ -88,12 +88,28 @@ export class Escola {
       for (let k = 0; k < b.p.length; k += 2) { cx += b.p[k]; cz += b.p[k + 1]; }
       cx /= b.p.length / 2;
       cz /= b.p.length / 2;
+      // casinha atravessada no muro (rente à calçada) não existe
+      const ring: [number, number][] = [];
+      for (let k = 0; k < b.p.length; k += 2) ring.push([b.p[k], b.p[k + 1]]);
+      if (Math.hypot(cx - this.ox, cz - this.oz) < 400 && this.crossesWall(ring)) { out.set(i, { skip: true }); return; }
       if (!inside(cx, cz, lot)) return;
       // o prédio grande na Mário Sabino, perto da Antônio Define, não existe
       const [u, v] = this.l(cx, cz);
       if (u > 186 && v > 50) out.set(i, { skip: true });
       else out.set(i, { wall: GREEN, roof: '#b4593a' });
     });
+  }
+
+  private crossesWall(ring: [number, number][]) {
+    for (let e = 0; e < 3; e++) {
+      const [a, b] = [this.w(...LINE[e]), this.w(...LINE[e + 1])];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let d = 0; d <= L; d += 0.5) {
+        const x = a[0] + ((b[0] - a[0]) * d) / L, z = a[1] + ((b[1] - a[1]) * d) / L;
+        if (inside(x, z, ring) || ringDist(x, z, ring) < 0.6) return true;
+      }
+    }
+    return false;
   }
 
   /** Árvores do mapa que nasceriam dentro do muro. */

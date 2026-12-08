@@ -19,6 +19,8 @@ export interface BuildingStyle {
   flat?: boolean;
   /** tipo de fachada no shader (0 casa, 1 loja, 2 galpão, 3 outros, 4 liso sem janelas) */
   kind?: number;
+  /** altura das paredes no lugar da do mapa */
+  h?: number;
   /** telhado de quatro águas: altura da cumeeira, recuo da cumeeira, beiral */
   hip?: { rise: number; inset: number; eave: number };
 }
