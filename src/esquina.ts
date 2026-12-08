@@ -32,6 +32,18 @@ export class Esquina {
     const f = new Frame(X, ram, n);
     // a Rui Barbosa no referencial (s, t)
     const r: [number, number] = [rui[0] * ram[0] + rui[1] * ram[1], rui[0] * n[0] + rui[1] * n[1]];
+    // o prédio vai até a calçada da próxima rua transversal (no máximo 54 m)
+    B.s1 = 72;
+    for (const rd of map.roads) {
+      if (rd.n === 'Rua Doutor Ramalho Franco' || rd.n === 'Avenida Rui Barbosa') continue;
+      for (let i = 0; i + 3 < rd.p.length; i += 2) {
+        const [s0, t0] = f.l(rd.p[i], rd.p[i + 1]), [s1, t1] = f.l(rd.p[i + 2], rd.p[i + 3]);
+        for (let k = 0; k <= 40; k++) {
+          const s = s0 + ((s1 - s0) * k) / 40, t = t0 + ((t1 - t0) * k) / 40;
+          if (t > B.t0 - 6 && t < B.t1 + 6 && s > B.s0 + 10) B.s1 = Math.min(B.s1, s - rd.w / 2 - 3);
+        }
+      }
+    }
     const e = new Esquina(f, [], r);
     e.skip.push(...buildingsIn(map, f, (s, t) => (s > B.s0 - 4 && s < B.s1 + 1 && t > 6 && t < B.t1 + 1) || (e.inPlaza(s, t) && t < 26)));
     return e;
