@@ -14,6 +14,7 @@ import { Matriz } from './matriz';
 import { Nac } from './nac';
 import { Esquina } from './esquina';
 import { Terminal } from './terminal';
+import { Prefeitura } from './prefeitura';
 import { Clube, GeneralCar, Penasoft } from './lojas';
 
 /** Altura do chão em (x, z). Definida em buildWorld a partir do relevo real. */
@@ -248,7 +249,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const cemiterio = Cemiterio.find(map); // Cemitério Santa Cruz
   const escola = Escola.find(map); // muro da E. E. Carlos Sampaio Filho (quarteirão inteiro)
   // prédios feitos à mão a partir das fotos de exemplos/
-  const marcos = [Matriz.find(map), Nac.find(map), Esquina.find(map), Terminal.find(map), Clube.find(map), GeneralCar.find(map), Penasoft.find(map)].filter((m) => m !== null);
+  const marcos = [Matriz.find(map), Nac.find(map), Esquina.find(map), Terminal.find(map), Prefeitura.find(map), Clube.find(map), GeneralCar.find(map), Penasoft.find(map)].filter((m) => m !== null);
   // ruas, calçadas, prédios etc. assentam no relevo sem os canais; a física e o carro usam heightAt (com canais)
   H = (x, z) => terrain.baseAt(x, z);
   hole = channels.mask(map.radius + 600);
@@ -459,7 +460,9 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const grid = new SegGrid(40);
   for (const r of map.roads) grid.addRoad(r);
 
-  const spawn = spawnAtCrossing(map, SPAWN.road, SPAWN.crossing, SPAWN.before) ?? spawnNearCenter(map);
+  // começa na Maria Chica, chegando na Prefeitura
+  const prefeitura = marcos.find((m) => m instanceof Prefeitura);
+  const spawn = prefeitura?.spawn(H) ?? spawnAtCrossing(map, SPAWN.road, SPAWN.crossing, SPAWN.before) ?? spawnNearCenter(map);
   return { spawn, streetAt: (x, z) => grid.nearestName(x, z, 14), heightAt: (x, z) => terrain.heightAt(x, z), terrain, places };
 }
 
