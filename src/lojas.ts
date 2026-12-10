@@ -318,3 +318,156 @@ function nameTex() {
     g.fillText('PENASOFT', 1.75 * p, 0.72 * p);
   });
 }
+
+// ======================================================================================================
+/**
+ * Academia Saikoo (Av. Antônio Veronese), no lugar da YOROI Fight Company do mapa: térreo verde com grades,
+ * portas azul-claras abertas e a escada no meio; marquise cinza, faixa preta "ACADEMIA SAIKOO / TEL 3652 0013"
+ * com o logo redondo, beiral de telha metálica e o volume verde em cima; na frente, calçada de pedra portuguesa
+ * com o logo e os paraciclos amarelos.
+ */
+export class Saikoo extends Fachada {
+  static find(map: MapData) {
+    const pl = placeOf(map, (n) => n === 'YOROI Fight Company', true);
+    if (!pl) return null;
+    // fachada: a aresta mais perto da Av. Antônio Veronese
+    const road = map.roads.filter((r) => r.n === 'Avenida Antônio Veronese');
+    const near = (q: XZ) => {
+      let d = Infinity;
+      for (const r of road) for (let i = 0; i + 3 < r.p.length; i += 2) d = Math.min(d, segDist(q, [r.p[i], r.p[i + 1]], [r.p[i + 2], r.p[i + 3]]));
+      return d;
+    };
+    const best = edges(map, pl.b).filter((e) => e.len > 6).sort((a, b) => near(a.mid) - near(b.mid))[0];
+    if (!best) return null;
+    const { f, len } = edgeFrame(map, pl.b, best.i);
+    // espaço até a calçada da avenida (para o piso da frente não entrar nela)
+    return new Saikoo(f, pl.b, len / 2, [], Math.max(1, Math.min(6, near(best.mid) - 4.5 - 2.2)), pl.n);
+  }
+  constructor(f: Frame, b: number, half: number, skip: number[], private readonly front: number, private readonly oldName: string) {
+    super(f, b, half, skip);
+  }
+  /** a placa da YOROI sai: o nome está na faixa preta */
+  hides(p: { n: string; b: number }) {
+    return p.b === this.b && p.n === this.oldName;
+  }
+  styles(_m: MapData, out: Styles) {
+    out.set(this.b, { wall: '#86c96f', roof: '#9a9c9a', flat: true, kind: 4, h: 4.7 });
+  }
+  blocksTree(x: number, z: number) {
+    const [s, t] = this.f.l(x, z);
+    return Math.abs(s) < this.half + 1 && t > -0.5 && t < this.front + 0.5;
+  }
+  build(scene: THREE.Scene, physics: RAPIER.World, H: H) {
+    const k = new Kit(this.f, physics), W = this.half, { G, yb } = this.ground(H);
+    const GREEN = '#86c96f', GRAY = '#8c8f8f';
+    // térreo pintado na parede
+    k.panel(saikooGroundTex(2 * W), 0, G + 1.6, 0.04, 2 * W, 3.2, 0, 1);
+    for (const s of [-W + 0.15, W - 0.15]) k.box(s, (yb + G + 3.2) / 2, 0.12, 0.3, G + 3.2 - yb, 0.24, GREEN, true); // pilares das pontas
+    // portas azul-claras abertas para fora, dos dois lados da entrada
+    for (const sg of [-1, 1]) k.box(sg * 1.35, G + 1.35, 0.55, 1.1, 2.5, 0.05, '#b9cad3', true, sg * 0.25);
+    // degrau verde à esquerda
+    k.box(-W + 0.9, G + 0.2, 0.5, 1.2, 0.4, 0.9, GREEN, true);
+    // marquise cinza e faixa preta com o nome
+    k.box(0, G + 3.35, 0.6, 2 * W + 0.3, 0.35, 1.2, GRAY);
+    k.box(0, G + 4.15, 0.35, 2 * W + 0.3, 1.3, 0.3, '#151515');
+    k.panel(saikooSignTex(2 * W), 0, G + 4.15, 0.51, 2 * W + 0.2, 1.24, 0, 1);
+    // beiral de telha metálica e o volume verde mais alto, recuado e mais estreito
+    k.box(0, G + 4.9, 0.1, 2 * W * 0.78, 0.12, 1.0, '#4a4d50');
+    k.box(-W * 0.12, G + 5.15, -3, 2 * W * 0.5, 0.9, 5.6, '#9bd884', true);
+    // calçada de pedra portuguesa cinza com o logo
+    k.group.add(floor(this.f, H, -W - 0.5, W + 0.5, 0, this.front, (_s, t) => t > 0 && t < this.front, grain('#9a948c', 2, 0.35), [2, 2], 0.04));
+    const logoT = Math.min(2.6, this.front / 2);
+    const [lx, lz] = this.f.w(0, logoT);
+    const logo = new THREE.Mesh(new THREE.CircleGeometry(1.2, 40), new THREE.MeshLambertMaterial({ map: saikooLogoTex('#ddd6cc', '#6a5446'), polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    logo.rotation.set(-Math.PI / 2, 0, this.f.yaw(0, -1));
+    logo.position.set(lx, H(lx, lz) + 0.06, lz);
+    logo.receiveShadow = true;
+    k.group.add(logo);
+    // paraciclos amarelos e algumas bicicletas
+    if (this.front > 2.5) {
+      const tr = this.front - 1.0;
+      for (const [a, b2] of [[-W + 0.3, -2.2], [2.2, W - 0.3]]) {
+        k.tube(a, G + 0.05, tr, b2, G + 0.05, tr, 0.03, '#e2c23a');
+        for (let s = a; s <= b2; s += 0.7) k.tube(s, G + 0.05, tr - 0.35, s, G + 0.05, tr + 0.35, 0.025, '#e2c23a');
+      }
+      for (const [s, c] of [[-W + 1.6, '#2a2a2a'], [2.9, '#1f3f8a'], [3.8, '#2a2a2a'], [W - 1.2, '#3a3a3a']] as const) bike(k, s, G, tr, c);
+    }
+    k.finish(scene);
+  }
+}
+
+/** Bicicleta de frente para a fachada (rodas ao longo de t). */
+function bike(k: Kit, s: number, G: number, t: number, color: string) {
+  const r = 0.34;
+  for (const dt of [-0.52, 0.52]) k.geo(new THREE.TorusGeometry(r, 0.025, 4, 16).rotateY(Math.PI / 2), s, G + r, t + dt, '#1a1a1a');
+  k.tube(s, G + r, t - 0.52, s, G + 0.62, t - 0.05, 0.025, color);
+  k.tube(s, G + 0.62, t - 0.05, s, G + r, t + 0.52, 0.025, color);
+  k.tube(s, G + r, t - 0.52, s, G + 0.82, t - 0.45, 0.02, '#444444');
+  k.box(s, G + 0.86, t - 0.45, 0.55, 0.03, 0.03, '#222222'); // guidão
+  k.box(s, G + 0.8, t + 0.1, 0.12, 0.05, 0.25, '#111111'); // selim
+}
+
+/** Logo redondo da academia: S grande envolvendo um "ST" de traços. */
+function drawSaikooLogo(g: CanvasRenderingContext2D, cx: number, cy: number, R: number, bg: string, fg: string) {
+  g.fillStyle = bg; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = fg; g.lineWidth = R * 0.09;
+  g.beginPath(); g.arc(cx, cy, R * 0.86, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = R * 0.16; g.lineCap = 'round';
+  g.beginPath(); g.arc(cx + R * 0.12, cy - R * 0.28, R * 0.36, -0.2 * Math.PI, 1.15 * Math.PI, true); g.stroke();
+  g.beginPath(); g.arc(cx - R * 0.12, cy + R * 0.28, R * 0.36, 0.8 * Math.PI, 2.15 * Math.PI, true); g.stroke();
+  g.lineWidth = R * 0.08;
+  g.beginPath(); g.moveTo(cx - R * 0.25, cy - R * 0.25); g.lineTo(cx + R * 0.25, cy - R * 0.25); g.moveTo(cx, cy - R * 0.25); g.lineTo(cx, cy + R * 0.35); g.stroke();
+  g.lineCap = 'butt';
+}
+
+function saikooLogoTex(bg: string, fg: string) {
+  return paint(2.4, 2.4, 96, (g, p) => drawSaikooLogo(g, 1.2 * p, 1.2 * p, 1.18 * p, bg, fg));
+}
+
+function saikooSignTex(W: number) {
+  return paint(W + 0.2, 1.24, 96, (g, p) => {
+    const w = (W + 0.2) * p, h = 1.24 * p;
+    g.fillStyle = '#121212'; g.fillRect(0, 0, w, h);
+    drawSaikooLogo(g, 0.75 * p, h / 2, 0.52 * p, '#121212', '#f2f2f2');
+    g.fillStyle = '#f4f4f4'; g.textBaseline = 'middle';
+    g.font = `italic bold ${0.62 * p}px "Comic Sans MS", "Segoe Print", sans-serif`;
+    const x0 = 1.5 * p, avail = w - x0 - 0.2 * p;
+    const tw = g.measureText('ACADEMIA  SAIKOO').width;
+    g.save(); g.translate(x0, 0.52 * p); g.scale(Math.min(1, avail / tw), 1); g.fillText('ACADEMIA  SAIKOO', 0, 0); g.restore();
+    g.font = `bold ${0.24 * p}px sans-serif`; g.textAlign = 'right';
+    g.fillText('TEL 3652 0013', w - 0.35 * p, 1.03 * p);
+  });
+}
+
+function saikooGroundTex(W: number) {
+  return paint(W, 3.2, 64, (g, p) => {
+    const GREEN = '#86c96f';
+    g.fillStyle = GREEN; g.fillRect(0, 0, W * p, 3.2 * p);
+    const y = (m: number) => (3.2 - m) * p; // altura (m) -> pixel
+    const doorL = W / 2 - 0.85, doorR = W / 2 + 0.85;
+    // grades: duas janelas grandes, faixa alta sobre a entrada
+    const grille = (x0: number, x1: number, top: number, bot: number) => {
+      g.fillStyle = '#2c3330'; g.fillRect(x0 * p, y(top), (x1 - x0) * p, (top - bot) * p);
+      g.fillStyle = '#d8dcdc';
+      for (let x = x0 + 0.05; x < x1; x += 0.12) g.fillRect(x * p, y(top), 0.03 * p, (top - bot) * p);
+      g.fillRect(x0 * p, y(top), (x1 - x0) * p, 0.04 * p); g.fillRect(x0 * p, y(bot) - 0.04 * p, (x1 - x0) * p, 0.04 * p);
+    };
+    grille(0.35, doorL - 1.3, 3.05, 1.35);
+    grille(doorR + 1.3, W - 0.35, 3.05, 1.35);
+    grille(doorL - 1.1, doorR + 1.1, 3.05, 2.6);
+    // grafite "SAIKOO" na grade da esquerda e logos brancos na da direita
+    g.save(); g.fillStyle = '#e9ecee'; g.strokeStyle = '#4b5156'; g.lineWidth = 0.03 * p;
+    g.font = `italic 900 ${0.5 * p}px sans-serif`; g.textBaseline = 'middle';
+    g.translate(0.7 * p, y(2.35)); g.rotate(-0.05); g.fillText('SAIKOO', 0, 0); g.strokeText('SAIKOO', 0, 0); g.restore();
+    for (const x of [doorR + 2.0, W - 1.6]) { g.fillStyle = '#e9ecee'; g.fillRect(x * p, y(2.75), 0.12 * p, 0.9 * p); }
+    // entrada escura com a escada subindo
+    g.fillStyle = '#1b1c1c'; g.fillRect(doorL * p, y(2.6), (doorR - doorL) * p, 2.6 * p);
+    for (let i = 0; i < 7; i++) {
+      g.fillStyle = i % 2 ? '#3a2e24' : '#5a4632';
+      g.fillRect((doorL + 0.15) * p, y(0.18 * (i + 1)), (doorR - doorL - 0.3) * p, 0.07 * p);
+    }
+    g.fillStyle = '#c7c9ca'; g.fillRect((W / 2 - 0.03) * p, y(1.4), 0.06 * p, 1.4 * p); // corrimão
+    // rodapé verde mais escuro
+    g.fillStyle = '#74b45e'; g.fillRect(0, y(0.25), W * p, 0.25 * p);
+  });
+}

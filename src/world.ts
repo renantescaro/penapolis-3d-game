@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { MapData, Road } from './mapTypes';
+import type { MapData, Place, Road } from './mapTypes';
 import { useDetailMap, type DetailTex, type Textures } from './textures';
 import { Terrain } from './terrain';
 import { Places } from './places';
@@ -15,7 +15,7 @@ import { Nac } from './nac';
 import { Esquina } from './esquina';
 import { Terminal } from './terminal';
 import { Prefeitura } from './prefeitura';
-import { Clube, GeneralCar, Penasoft } from './lojas';
+import { Clube, GeneralCar, Penasoft, Saikoo } from './lojas';
 
 /** Altura do chão em (x, z). Definida em buildWorld a partir do relevo real. */
 let H: (x: number, z: number) => number = () => 0;
@@ -249,7 +249,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const cemiterio = Cemiterio.find(map); // Cemitério Santa Cruz
   const escola = Escola.find(map); // muro da E. E. Carlos Sampaio Filho (quarteirão inteiro)
   // prédios feitos à mão a partir das fotos de exemplos/
-  const marcos = [Matriz.find(map), Nac.find(map), Esquina.find(map), Terminal.find(map), Prefeitura.find(map), Clube.find(map), GeneralCar.find(map), Penasoft.find(map)].filter((m) => m !== null);
+  const marcos = [Matriz.find(map), Nac.find(map), Esquina.find(map), Terminal.find(map), Prefeitura.find(map), Clube.find(map), GeneralCar.find(map), Penasoft.find(map), Saikoo.find(map)].filter((m) => m !== null);
   // ruas, calçadas, prédios etc. assentam no relevo sem os canais; a física e o carro usam heightAt (com canais)
   H = (x, z) => terrain.baseAt(x, z);
   hole = channels.mask(map.radius + 600);
@@ -354,11 +354,26 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const bC = new Chunked(true);
   const colV: number[] = [];
   const colI: number[] = [];
+  // casas que invadem a calçada diminuem até ficarem fora dela (ver fitHouse)
+  const walkBands = new SidewalkBands(map.roads);
+  const houseRings = new Map<number, [number, number][] | null>();
   map.buildings.forEach((b, idx) => {
+    if (b.k !== 'house' || styles.has(idx)) return;
     const ring: [number, number][] = [];
+    for (let i = 0; i < b.p.length; i += 2) ring.push([b.p[i], b.p[i + 1]]);
+    if (walkBands.clear(ring)) return;
+    houseRings.set(idx, fitHouse(ring, walkBands));
+  });
+  map.buildings.forEach((b, idx) => {
+    let ring: [number, number][] = [];
     for (let i = 0; i < b.p.length; i += 2) ring.push([b.p[i], b.p[i + 1]]);
     const st = styles.get(idx);
     if (st?.skip) return;
+    if (houseRings.has(idx)) {
+      const r = houseRings.get(idx);
+      if (!r) return; // nem pequena sai da calçada/rua: não desenha
+      ring = r;
+    }
     const wall = st?.wall ? C(st.wall) : pick(WALLS[b.k], idx * 7 + 1);
     const roof = st?.roof ? C(st.roof) : pick(ROOFS[b.k], idx * 13 + 5);
     const kc = st?.kind ?? KIND_CODE[b.k] ?? 3;
@@ -410,7 +425,9 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
 
   // ---------- comércios, serviços e seus modelos ----------
   // placas de prédios que não são desenhados saem junto
-  const places = new Places({ ...map, places: map.places?.filter((p) => !cemiterio?.hidesPlace(p.b) && !(p.b >= 0 && styles.get(p.b)?.skip)) }, scene, physics, H);
+  const places = new Places({ ...map, places: map.places
+    ?.filter((p) => !cemiterio?.hidesPlace(p.b) && !marcos.some((m) => m instanceof Saikoo && m.hides(p)) && !(p.b >= 0 && styles.get(p.b)?.skip) && houseRings.get(p.b) !== null)
+    .map((p) => (houseRings.get(p.b) ? placeOnRing(p, houseRings.get(p.b)!) : p)) }, scene, physics, H);
   praca?.build(map, scene, physics, tex);
   landmarkDecor(map, scene, H);
   noveJulho?.build(map, scene, physics, tex, H);
@@ -805,6 +822,143 @@ function gableRoof(b: MeshBuilder, ring: [number, number][], h: number, base: nu
 }
 
 /** Grade espacial de segmentos de rua, para descobrir em que rua o jogador está. */
+/** Faixas ocupadas por rua + calçada (meia-largura w/2 + SIDEWALK) das vias que têm calçada. */
+class SidewalkBands {
+  private cell = 40;
+  private cells = new Map<number, { ax: number; az: number; bx: number; bz: number; hw: number }[]>();
+  constructor(roads: Road[]) {
+    for (const r of roads) {
+      if (!SIDEWALK_TYPES.has(r.t)) continue;
+      const hw = r.w / 2 + SIDEWALK;
+      for (let i = 0; i < r.p.length - 2; i += 2) {
+        const s = { ax: r.p[i], az: r.p[i + 1], bx: r.p[i + 2], bz: r.p[i + 3], hw };
+        const c = this.cell;
+        for (let ix = Math.floor((Math.min(s.ax, s.bx) - hw) / c); ix <= Math.floor((Math.max(s.ax, s.bx) + hw) / c); ix++)
+          for (let iz = Math.floor((Math.min(s.az, s.bz) - hw) / c); iz <= Math.floor((Math.max(s.az, s.bz) + hw) / c); iz++) {
+            const k = ix * 100003 + iz;
+            if (!this.cells.has(k)) this.cells.set(k, []);
+            this.cells.get(k)!.push(s);
+          }
+      }
+    }
+  }
+  /** O ponto cai na rua ou na calçada? (com 10 cm de tolerância) */
+  hits(x: number, z: number) {
+    for (const s of this.cells.get(Math.floor(x / this.cell) * 100003 + Math.floor(z / this.cell)) ?? []) {
+      const vx = s.bx - s.ax, vz = s.bz - s.az;
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * vx + (z - s.az) * vz) / (vx * vx + vz * vz || 1)));
+      if (Math.hypot(s.ax + vx * t - x, s.az + vz * t - z) < s.hw - 0.1) return true;
+    }
+    return false;
+  }
+  /** Leva o ponto para fora de toda faixa em que ele cai (perpendicular ao eixo da rua). */
+  pushOut(x: number, z: number): [number, number] {
+    for (let it = 0; it < 4; it++) {
+      let moved = false;
+      for (const s of this.cells.get(Math.floor(x / this.cell) * 100003 + Math.floor(z / this.cell)) ?? []) {
+        const vx = s.bx - s.ax, vz = s.bz - s.az;
+        const t = Math.max(0, Math.min(1, ((x - s.ax) * vx + (z - s.az) * vz) / (vx * vx + vz * vz || 1)));
+        const px = s.ax + vx * t, pz = s.az + vz * t;
+        const d = Math.hypot(x - px, z - pz);
+        if (d >= s.hw - 0.1) continue;
+        if (d < 1e-3) return [x, z]; // em cima do eixo: sem direção para sair
+        x = px + ((x - px) / d) * (s.hw + 0.05);
+        z = pz + ((z - pz) / d) * (s.hw + 0.05);
+        moved = true;
+      }
+      if (!moved) break;
+    }
+    return [x, z];
+  }
+  /** Contorno inteiro (vértices e pontos a cada ~0,5 m das paredes) fora da rua e da calçada? */
+  clear(ring: [number, number][]) {
+    for (let i = 0; i < ring.length; i++) {
+      const [ax, az] = ring[i];
+      const [bx, bz] = ring[(i + 1) % ring.length];
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.5));
+      for (let k = 0; k < n; k++) if (this.hits(ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n)) return false;
+    }
+    return true;
+  }
+}
+
+/** Área com sinal e centroide do anel. */
+function ringArea(ring: [number, number][]) {
+  let a = 0, cx = 0, cz = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, z0] = ring[i];
+    const [x1, z1] = ring[(i + 1) % ring.length];
+    const c = x0 * z1 - x1 * z0;
+    a += c; cx += (x0 + x1) * c; cz += (z0 + z1) * c;
+  }
+  return { a: a / 2, cx: cx / (3 * a || 1), cz: cz / (3 * a || 1) };
+}
+
+/**
+ * Casa que invade a calçada: recua os cantos que caem nela até o alinhamento (a casa fica mais rasa e mantém
+ * os fundos); se ainda sobrar parede na calçada, encolhe em volta do centro. null se nem assim couber.
+ */
+function fitHouse(ring: [number, number][], bands: SidewalkBands): [number, number][] | null {
+  const orig = ringArea(ring);
+  const ok = (r: [number, number][]) => {
+    const { a } = ringArea(r);
+    return Math.sign(a) === Math.sign(orig.a) && Math.abs(a) >= Math.max(12, Math.abs(orig.a) * 0.25);
+  };
+  const pushed = ring.map(([x, z]) => bands.pushOut(x, z));
+  if (ok(pushed) && bands.clear(pushed)) return pushed;
+  const r = (ok(pushed) && shrinkClear(pushed, bands)) || shrinkClear(ring, bands);
+  return r && ok(r) ? r : null;
+}
+
+/**
+ * Placa de uma casa que diminuiu: vai para a parede nova que olha para o mesmo lado (a mais próxima),
+ * no ponto mais perto de onde estava; a largura cabe na parede e o espaço livre à frente cresce com o recuo.
+ */
+function placeOnRing(p: Place, ring: [number, number][]): Place {
+  const { cx, cz } = ringArea(ring);
+  const nx0 = Math.sin(p.a), nz0 = Math.cos(p.a);
+  let best: { x: number; z: number; a: number; len: number; score: number } | null = null;
+  for (let i = 0; i < ring.length; i++) {
+    const [ax, az] = ring[i];
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    const vx = bx - ax, vz = bz - az, len = Math.hypot(vx, vz);
+    if (len < 0.5) continue;
+    // normal para fora (longe do centroide)
+    let nx = vz / len, nz = -vx / len;
+    if (((ax + bx) / 2 - cx) * nx + ((az + bz) / 2 - cz) * nz < 0) { nx = -nx; nz = -nz; }
+    const align = nx * nx0 + nz * nz0;
+    // ponto da parede mais perto da placa antiga, sem a placa passar da quina
+    const half = Math.min(p.w / 2 + 0.2, len / 2);
+    const t = Math.max(half, Math.min(len - half, ((p.x - ax) * vx + (p.z - az) * vz) / len));
+    const x = ax + (vx / len) * t, z = az + (vz / len) * t;
+    const score = Math.hypot(x - p.x, z - p.z) + (1 - align) * 20;
+    if (!best || score < best.score) best = { x, z, a: Math.atan2(nx, nz), len, score };
+  }
+  if (!best) return p;
+  const moved = Math.hypot(best.x - p.x, best.z - p.z);
+  return {
+    ...p, x: best.x, z: best.z, a: best.a,
+    w: Math.min(p.w, Math.max(1, best.len - 0.4)),
+    f: p.f + moved,
+    el: p.el !== undefined ? Math.min(p.el, best.len) : undefined,
+  };
+}
+
+/** Encolhe o anel em volta do centroide (o mínimo possível, até 35%) para sair da calçada; null se não der. */
+function shrinkClear(ring: [number, number][], bands: SidewalkBands): [number, number][] | null {
+  const { a, cx, cz } = ringArea(ring);
+  if (Math.abs(a) < 1e-6) return null;
+  const scaled = (s: number) => ring.map(([x, z]): [number, number] => [cx + (x - cx) * s, cz + (z - cz) * s]);
+  const MIN = 0.35;
+  if (!bands.clear(scaled(MIN))) return null;
+  let lo = MIN, hi = 1; // lo sempre livre
+  for (let it = 0; it < 12; it++) {
+    const m = (lo + hi) / 2;
+    if (bands.clear(scaled(m))) lo = m; else hi = m;
+  }
+  return scaled(lo);
+}
+
 class SegGrid {
   private cells = new Map<number, { ax: number; az: number; bx: number; bz: number; name: string }[]>();
   constructor(private cell: number) {}
