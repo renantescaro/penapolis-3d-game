@@ -67,6 +67,16 @@ As texturas em `public/textures/` são CC0 (domínio público) do [Poly Haven](h
 node scripts/fetch-textures.mjs
 ```
 
+## Modelos 3D
+
+Pessoas, cachorros, carros, motos e bicicletas são modelos prontos do [Poly Pizza](https://poly.pizza), de Quaternius (CC0), jeremy e Poly by Google (CC-BY 3.0, o crédito é obrigatório). A lista está em `public/models/CREDITS.md`. Para baixar de novo, trocar ou ajustar algum, edite `scripts/models.config.mjs` e rode:
+
+```bash
+npm run models   # baixa os GLBs para data/raw/models e gera public/models/models.bin
+```
+
+O `build-models.mjs` junta tudo num arquivo só (~1,8 MB, menos da metade com gzip): guarda só as animações usadas, cria as poses de pilotar e de pedalar, separa rodas/guidão/pedais e gera uma malha simplificada para longe. No jogo, cada modelo custa no máximo duas chamadas de desenho por passada, e a animação roda inteira na GPU.
+
 ## Estrutura
 
 | Arquivo | O que faz |
@@ -80,8 +90,9 @@ node scripts/fetch-textures.mjs
 | `src/places.ts` | placas com nome (texto só nas ~120 mais próximas, em canvas reaproveitado) e modelos 3D de igreja, posto, farmácia, oficina, hospital e escola |
 | `src/channels.ts` | córregos como canais escavados (Maria Chica com 2 m de fundura), interrompidos sob as ruas, com máscara que recorta chão e calçadas |
 | `src/census.ts` | densidade de moradores (grade do Censo 2022) e mix de veículos (frota do IBGE) |
-| `src/traffic.ts` | trânsito (carros, motos, bicicletas, caminhões, ônibus) e pedestres nas calçadas |
-| `src/models.ts` | modelos low-poly instanciados (veículos e pessoas, com passada animada) |
+| `src/traffic.ts` | trânsito (carros, motos, bicicletas, caminhões, ônibus) e pedestres e cachorros nas calçadas |
+| `src/crowd.ts` | pessoas, cachorros, carros, motos e bicicletas em lote: animação na GPU, malha de perto/longe e corte pelo campo de visão |
+| `src/models.ts` | caminhão e ônibus low-poly instanciados |
 | `src/radio.ts` | rádio do carro (Q/E): emissoras reais de Penápolis ao vivo, com chiado de sintonia |
 | `src/sfx.ts` | efeitos sonoros sintetizados (Web Audio): motor com marchas, pneus, batidas, buzina (H), trânsito em 3D, gritos |
 | `src/terrain.ts` | relevo: altura do chão, malha e colisor (heightfield do Rapier, com a mesma triangulação da malha) |

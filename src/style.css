@@ -7,6 +7,8 @@ canvas { display: block; }
   background: radial-gradient(circle at 50% 40%, #2b3a4a, #0d1117); color: #fff;
 }
 #loading h1 { margin: 0 0 8px; font-size: 42px; letter-spacing: 2px; }
+#loading small { display: block; margin-top: 24px; font-size: 11px; opacity: 0.6; }
+#loading a { color: inherit; }
 #loading p { margin: 0; opacity: 0.75; text-align: center; }
 
 #hud { position: fixed; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 1px 3px #000a; }

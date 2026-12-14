@@ -11,7 +11,8 @@
     "map": "npm run map:fetch && npm run map:buildings && npm run map:dem && npm run map:ibge && npm run map:build",
     "map:buildings": "node scripts/fetch-overture.mjs",
     "map:dem": "node scripts/fetch-dem.mjs",
-    "map:ibge": "node scripts/fetch-ibge.mjs"
+    "map:ibge": "node scripts/fetch-ibge.mjs",
+    "models": "node scripts/fetch-models.mjs && node scripts/build-models.mjs"
   },
   "type": "module",
   "dependencies": {
@@ -21,6 +22,7 @@
   "devDependencies": {
     "@types/three": "^0.187.0",
     "geotiff": "^3.0.5",
+    "meshoptimizer": "^1.1.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"
   },

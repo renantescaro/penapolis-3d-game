@@ -13,6 +13,7 @@ import { Navigator } from './navigation';
 import { BigMap } from './bigMap';
 import { Census } from './census';
 import { Traffic, Pedestrians } from './traffic';
+import { ModelKit, View } from './crowd';
 import { Radio } from './radio';
 import { Sfx, type CarState } from './sfx';
 import { setupTouch } from './touch';
@@ -97,7 +98,7 @@ async function main() {
 
   // ---------- mundo e física ----------
   status('Carregando texturas...');
-  const textures = await loadTextures(renderer);
+  const [textures, kit] = await Promise.all([loadTextures(renderer), ModelKit.load(`${import.meta.env.BASE_URL}models/models.bin`)]);
 
   status('Construindo a cidade...');
   await new Promise((r) => setTimeout(r, 0)); // deixa a mensagem aparecer
@@ -109,8 +110,9 @@ async function main() {
   const car = new Car(physics, scene, world.spawn.pos, world.spawn.yaw);
   // trânsito e pedestres com densidade pelo IBGE
   const census = new Census(map);
-  const traffic = new Traffic(map, scene, physics, world.heightAt, census);
-  const peds = new Pedestrians(map, scene, world.heightAt, census);
+  const traffic = new Traffic(map, scene, physics, world.heightAt, census, kit);
+  const peds = new Pedestrians(map, scene, world.heightAt, census, kit);
+  const view3d = new View();
   if (import.meta.env.DEV) {
     (window as unknown as Record<string, unknown>).__city = { traffic, peds, scene, camera, renderer, get sfx() { return sfx; } };
     // atalho de depuração: __tp(x, z, yaw) teleporta o carro
@@ -144,7 +146,7 @@ async function main() {
   input.on('KeyE', () => radio.next(1));
 
   const minimap = new Minimap($('minimap') as HTMLCanvasElement, map);
-  $('attribution').textContent = map.attribution;
+  $('attribution').textContent = `${map.attribution} · Modelos 3D (Poly Pizza): Quaternius (CC0), jeremy e Poly by Google (CC-BY 3.0)`;
 
   // ---------- GPS ----------
   const nav = new Navigator(new RoadGraph(map));
@@ -287,8 +289,9 @@ async function main() {
     {
       const cp = car.body.translation(); // (a malha só é sincronizada depois do primeiro passo)
       const player = { x: cp.x, z: cp.z, fx: fwd.x, fz: fwd.z, speed: car.speed };
-      peds.update(dt, player);
-      traffic.update(dt, player, peds.list);
+      view3d.from(camera);
+      peds.update(dt, player, view3d);
+      traffic.update(dt, player, peds.list, view3d);
     }
     acc += dt;
     while (acc >= STEP) {
