@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { MapData } from './mapTypes';
 import { Census } from './census';
 import { Fleet, MODELS, type ModelName } from './models';
-import { Herd, Player3D, type Clip, type CrowdName, type ModelKit, type ModelMeta, type SlotColors, type View } from './crowd';
+import { Herd, Player3D, type CarModel, type Clip, type CrowdName, type ModelKit, type ModelMeta, type SlotColors, type View } from './crowd';
 
 const NOT_ROUTABLE = new Set(['footway', 'cycleway', 'path', 'pedestrian', 'raceway', 'steps', 'track']);
 const SIDEWALK_TYPES = new Set(['primary', 'secondary', 'tertiary', 'residential', 'living_street', 'unclassified']);
@@ -15,11 +15,16 @@ const VMAX: Record<string, number> = {
 const TYPE_SPEED: Record<string, number> = { car: 1, moto: 1.05, bike: 0.42, truck: 0.82, bus: 0.78 };
 type VehType = 'car' | 'moto' | 'bike' | 'truck' | 'bus';
 type VehModel = 'sedan' | 'hatch' | 'suv' | 'pickup' | 'moto' | 'bike' | ModelName;
-const CAPACITY: Record<VehModel, number> = { hatch: 24, sedan: 18, suv: 12, pickup: 10, moto: 30, bike: 14, truck: 6, bus: 4 };
+// carros: em movimento + estacionados
+const CAPACITY: Record<VehModel, number> = { hatch: 24 + 40, sedan: 18 + 28, suv: 12 + 18, pickup: 10 + 18, moto: 30, bike: 14, truck: 6, bus: 4 };
 /** modelos de cada tipo e o peso de cada um no sorteio */
 const VARIANTS: Record<VehType, [VehModel, number][]> = {
   car: [['hatch', 42], ['sedan', 28], ['suv', 15], ['pickup', 15]], moto: [['moto', 1]], bike: [['bike', 1]], truck: [['truck', 1]], bus: [['bus', 1]],
 };
+/** estacionados ao mesmo tempo, e até que distância do jogador */
+const PARK_MAX = 85, PARK_IN = 190, PARK_OUT = 215;
+/** tipos de via com vaga na guia (avenidas principais, acessos e vielas não têm) */
+const PARK_ROADS = new Set(['residential', 'tertiary', 'secondary', 'unclassified']);
 const RIDERS = { biker: CAPACITY.moto, man: CAPACITY.bike, woman: CAPACITY.bike };
 /** fração da frota do IBGE circulando ao mesmo tempo (estimativa de horário comum, não de pico) */
 const CIRCULATING = 0.055;
@@ -43,9 +48,23 @@ export interface Player { x: number; z: number; fx: number; fz: number; speed: n
 type H = (x: number, z: number) => number;
 
 interface Edge { a: number; b: number; ax: number; az: number; ux: number; uz: number; len: number; off: number; vmax: number; t: string; R: number; w: number }
+/** Vaga na guia: sempre a mesma vaga, com o mesmo carro, porque tudo sai do `seed`. */
+interface Spot { id: number; e: number; s: number; x: number; z: number; seed: number }
+export interface Parked {
+  spot: Spot; type: 'car'; model: CarModel; slot: number; x: number; z: number; y: number; yaw: number; off: number; wid: number; len: number;
+  /** abertura da porta (0..1) e para onde ela está indo */
+  door: number; doorTo: number;
+  /** alguém está vindo pegar este carro */
+  busy: boolean;
+  /** o motorista já entrou: tempo até tentar sair da vaga */
+  leaveIn: number; m: THREE.Matrix4; seat: THREE.Vector3;
+}
+const hash = (n: number) => { let h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 interface Turn { p0: [number, number]; p1: [number, number]; p2: [number, number]; L: number; t: number; node: number }
 interface Veh {
   id: number; type: VehType; model: VehModel; slot: number; rider: { model: keyof typeof RIDERS; slot: number } | null; roll: number; steer: number; e: number; s: number; v: number; vf: number; lat: number;
+  /** posição normal na faixa; `lat` sai dela para desviar dos estacionados */
+  baseLat: number; leaving: boolean;
   next: number; turn: Turn | null; x: number; z: number; yaw: number; wait: number; nudge: number; spin: number; vturn: number;
   /** parado por causa do jogador (para buzinar) */
   blockedByPlayer: boolean;
@@ -74,6 +93,12 @@ export class Traffic {
   private target = 0;
   private targetTimer = 0;
   private initial = true;
+  private spots = new Map<number, Spot[]>();
+  readonly parked: Parked[] = [];
+  private parkedOn = new Map<number, Parked[]>();
+  /** vagas cujo carro foi embora (voltam a ter carro quando o jogador se afasta) */
+  private emptied = new Map<number, Spot>();
+  private parkTimer = 0;
   private readonly m4 = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly e3 = new THREE.Euler(0, 0, 0, 'YZX');
@@ -89,8 +114,8 @@ export class Traffic {
       return i;
     };
     const nb: Set<number>[] = [];
-    for (const r of map.roads) {
-      if (NOT_ROUTABLE.has(r.t)) continue;
+    map.roads.forEach((r, ri) => {
+      if (NOT_ROUTABLE.has(r.t)) return;
       const vmax = VMAX[r.t] ?? 9;
       for (let i = 0; i < r.p.length - 2; i += 2) {
         const a = node(r.p[i], r.p[i + 1]), b = node(r.p[i + 2], r.p[i + 3]);
@@ -111,8 +136,15 @@ export class Traffic {
         };
         add(a, b);
         if (!r.oneway) add(b, a);
+        // rua estreita de mão dupla só tem vaga de um lado, para os dois sentidos passarem
+        if (PARK_ROADS.has(r.t)) {
+          const n = this.edges.length, both = !r.oneway && r.w >= 9;
+          if (r.oneway || both || hash(ri) < 0.5) this.addSpots(r.oneway ? n - 1 : n - 2, census);
+          if (!r.oneway && (both || hash(ri) >= 0.5)) this.addSpots(n - 1, census);
+        }
       }
-    }
+    });
+    this.clearSpots(map);
     this.deg = this.xs.map((_, i) => nb[i]?.size ?? 0);
     for (const t of Object.keys(CAPACITY) as VehModel[]) {
       if (t === 'truck' || t === 'bus') {
@@ -126,6 +158,201 @@ export class Traffic {
       this.free.set(t, Array.from({ length: CAPACITY[t] }, (_, i) => CAPACITY[t] - 1 - i));
     }
     for (const [r, n] of Object.entries(RIDERS)) this.riders.set(r, { herd: new Herd(scene, kit, r as CrowdName, n), free: Array.from({ length: n }, (_, i) => i) });
+  }
+
+  /** Vagas ao longo do trecho, longe das esquinas; mais ocupadas perto do comércio. */
+  private addSpots(ei: number, census: Census) {
+    const E = this.edges[ei], from = E.R + 7, to = E.len - E.R - 7;
+    for (let s = from, i = 0; s <= to; s += 6.6, i++) {
+      const id = ei * 64 + i, off = E.w / 2 - 1.05;
+      const x = E.ax + E.ux * s - E.uz * off, z = E.az + E.uz * s + E.ux * off;
+      const busy = Math.min(0.62, 0.1 + Math.min(1, census.density(x, z) / 9000) * 0.14 + Math.min(5, census.commerce(x, z)) * 0.09);
+      if (hash(id) >= busy) continue;
+      const k = Math.floor(x / 50) * 100003 + Math.floor(z / 50);
+      if (!this.spots.has(k)) this.spots.set(k, []);
+      this.spots.get(k)!.push({ id, e: ei, s, x, z, seed: id * 7 + 1 });
+    }
+  }
+
+  /** Tira as vagas que cairiam em cima de ciclovia, de calçadão ou do asfalto de outra rua. */
+  private clearSpots(map: MapData) {
+    const near = new Map<number, [number, number, number, number, number][]>();
+    for (const r of map.roads) {
+      const reach = r.w / 2 + 1.6;
+      for (let i = 0; i < r.p.length - 2; i += 2) {
+        const [ax, az, bx, bz] = [r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3]];
+        for (let a = Math.floor((Math.min(ax, bx) - 10) / 50); a <= Math.floor((Math.max(ax, bx) + 10) / 50); a++)
+          for (let b = Math.floor((Math.min(az, bz) - 10) / 50); b <= Math.floor((Math.max(az, bz) + 10) / 50); b++) {
+            const k = a * 100003 + b;
+            if (!near.has(k)) near.set(k, []);
+            near.get(k)!.push([ax, az, bx, bz, reach]);
+          }
+      }
+    }
+    for (const [k, list] of this.spots)
+      this.spots.set(k, list.filter((s) => {
+        const E = this.edges[s.e];
+        return !(near.get(k) ?? []).some(([ax, az, bx, bz, reach]) => {
+          const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+          // a própria rua (mesmo trecho, em qualquer sentido) não conta
+          if ((ax === E.ax && az === E.az && bx === this.xs[E.b] && bz === this.zs[E.b]) || (bx === E.ax && bz === E.az && ax === this.xs[E.b] && az === this.zs[E.b])) return false;
+          const t = Math.max(0, Math.min(1, ((s.x - ax) * dx + (s.z - az) * dz) / l2));
+          return Math.hypot(s.x - ax - dx * t, s.z - az - dz * t) < reach;
+        });
+      }));
+  }
+
+  /** Põe carros nas vagas perto do jogador e recolhe os que ficaram longe. */
+  private updateParked(dt: number, p: Player) {
+    for (let i = this.parked.length - 1; i >= 0; i--) {
+      const c = this.parked[i];
+      if (c.door !== c.doorTo) {
+        const st = dt * 2.2;
+        c.door = c.door < c.doorTo ? Math.min(c.doorTo, c.door + st) : Math.max(c.doorTo, c.door - st);
+        this.drawParked(c);
+      }
+      if (c.leaveIn > 0 && c.door === 0 && (c.leaveIn -= dt) <= 0) {
+        if (this.clearRoad(c, p, 28)) this.pullOut(c, i);
+        else c.leaveIn = 0.3; // vem carro: espera
+      }
+    }
+    if ((this.parkTimer -= dt) > 0) return;
+    this.parkTimer = 0.5;
+    for (let i = this.parked.length - 1; i >= 0; i--) {
+      const c = this.parked[i];
+      if (Math.hypot(c.x - p.x, c.z - p.z) > (c.busy ? 280 : PARK_OUT)) this.unpark(i, true);
+    }
+    for (const [id, s] of this.emptied) if (Math.hypot(s.x - p.x, s.z - p.z) > PARK_OUT + 20) this.emptied.delete(id);
+    if (this.parked.length >= PARK_MAX) return;
+    const have = new Set(this.parked.map((c) => c.spot.id)), cand: { s: Spot; d: number }[] = [];
+    const cx = Math.floor(p.x / 50), cz = Math.floor(p.z / 50), cr = Math.ceil(PARK_IN / 50);
+    for (let a = -cr; a <= cr; a++)
+      for (let b = -cr; b <= cr; b++)
+        for (const s of this.spots.get((cx + a) * 100003 + cz + b) ?? []) {
+          const d = Math.hypot(s.x - p.x, s.z - p.z);
+          if (d < PARK_IN && d > 7 && !have.has(s.id) && !this.emptied.has(s.id)) cand.push({ s, d });
+        }
+    cand.sort((a, b) => a.d - b.d);
+    for (const { s } of cand) {
+      if (this.parked.length >= PARK_MAX) break;
+      if (this.vehicles.some((v) => Math.hypot(v.x - s.x, v.z - s.z) < 14)) continue; // não aparece em cima de quem está passando
+      this.park(s);
+    }
+  }
+
+  private park(spot: Spot) {
+    let r = hash(spot.seed) * 100, model: CarModel = 'hatch';
+    for (const [m, w] of VARIANTS.car) if ((r -= w) < 0) { model = m as CarModel; break; }
+    if (!this.free.get(model)!.length) return;
+    const E = this.edges[spot.e], md = this.size.get(model)!, door = this.herds.get(model)!.meta.door!;
+    const slot = this.free.get(model)!.pop()!;
+    const off = E.w / 2 - 0.15 - md.wid / 2; // rente à guia
+    const [x, z] = this.lane(E, spot.s, off - E.off);
+    r = hash(spot.seed + 1) * CAR_COLORS.reduce((t, c) => t + c[1], 0);
+    let color = CAR_COLORS[0][0];
+    for (const [c, w] of CAR_COLORS) if ((r -= w) < 0) { color = c; break; }
+    this.herds.get(model)!.setColors(slot, { body: C(color) });
+    const car: Parked = {
+      spot, type: 'car', model, slot, x, z, y: this.H(x, z) + 0.08, yaw: Math.atan2(-E.uz, E.ux), off, wid: md.wid, len: md.len,
+      door: 0, doorTo: 0, busy: false, leaveIn: 0, m: new THREE.Matrix4(),
+      // banco do motorista; y acompanha a altura do teto, para a cabeça não furar nem sumir
+      seat: new THREE.Vector3((door[0] + door[1]) / 2 - 0.12, Math.max(-0.14, md.hei - 1.36), -0.38),
+    };
+    const fx = E.ux * md.len * 0.4, fz = E.uz * md.len * 0.4;
+    this.e3.set(0, car.yaw, Math.atan2(this.H(x + fx, z + fz) - this.H(x - fx, z - fz), md.len * 0.8));
+    car.m.compose(this.pos.set(x, car.y, z), this.q.setFromEuler(this.e3), this.one);
+    const body = this.bodyOf(model, slot);
+    body.setTranslation({ x, y: car.y, z }, true);
+    body.setRotation(this.q, true);
+    this.parked.push(car);
+    if (!this.parkedOn.has(spot.e)) this.parkedOn.set(spot.e, []);
+    this.parkedOn.get(spot.e)!.push(car);
+    this.drawParked(car);
+  }
+
+  private drawParked(c: Parked) { this.herds.get(c.model)!.set(c.slot, c.m, 0, 0, c.door * 1.1); }
+
+  /** Tira o carro da lista de estacionados; `recycle` devolve o modelo para outro uso. */
+  private unpark(i: number, recycle: boolean) {
+    const c = this.parked[i], on = this.parkedOn.get(c.spot.e)!;
+    on.splice(on.indexOf(c), 1);
+    this.parked.splice(i, 1);
+    if (!recycle) return;
+    this.herds.get(c.model)!.hide(c.slot);
+    this.free.get(c.model)!.push(c.slot);
+    this.bodies.get(`${c.model}:${c.slot}`)!.setTranslation({ x: 0, y: -500 - c.slot, z: 0 }, true);
+  }
+
+  /** Ninguém vindo por trás (até `back` metros) nem passando ao lado do carro estacionado? */
+  clearRoad(c: Parked, p: Player | null, back: number) {
+    const fx = Math.cos(c.yaw), fz = -Math.sin(c.yaw);
+    const blocks = (x: number, z: number, v: number, dir: number) => {
+      const along = (x - c.x) * fx + (z - c.z) * fz, lat = (x - c.x) * fz - (z - c.z) * fx; // lat > 0 = lado da rua
+      return along > -back && along < 9 && lat > -0.5 && lat < 3.6 && dir > 0.3 && (v > 0.4 || along > -7);
+    };
+    for (const v of this.vehicles) if (blocks(v.x, v.z, v.v, Math.cos(v.yaw) * fx - Math.sin(v.yaw) * fz)) return false;
+    return !p || !blocks(p.x, p.z, Math.abs(p.speed), 1);
+  }
+
+  /** Um carro estacionado que a pessoa em (x, z), na calçada, pode pegar: perto, do mesmo lado e com espaço para sair. */
+  findCar(x: number, z: number): Parked | null {
+    let best: Parked | null = null, bd = 22;
+    for (const c of this.parked) {
+      if (c.busy) continue;
+      const fx = Math.cos(c.yaw), fz = -Math.sin(c.yaw), dx = x - c.x, dz = z - c.z;
+      const d = Math.hypot(dx, dz), right = dz * fx - dx * fz;
+      if (d >= bd || right < 1 || right > 4.5) continue;
+      if (this.parkedOn.get(c.spot.e)!.some((o) => o !== c && o.spot.s > c.spot.s && o.spot.s - c.spot.s < 12)) continue;
+      best = c; bd = d;
+    }
+    return best;
+  }
+
+  /** O motorista está dentro: sai da vaga e vira trânsito. */
+  private pullOut(c: Parked, i: number) {
+    const E = this.edges[c.spot.e];
+    this.unpark(i, false);
+    this.emptied.set(c.spot.id, c.spot);
+    const v: Veh = {
+      id: this.nextId++, type: 'car', model: c.model, slot: c.slot, rider: null, roll: 0, steer: 0, e: c.spot.e, s: c.spot.s, v: 0, vf: 0.85 + Math.random() * 0.25,
+      lat: c.off - E.off, baseLat: 0, leaving: true, next: -1, turn: null, x: c.x, z: c.z, yaw: c.yaw, wait: 0, nudge: 0, spin: 0, vturn: 99, blockedByPlayer: false,
+    };
+    v.next = this.chooseNext(v.e, 'car');
+    this.setTurnSpeed(v);
+    this.vehicles.push(v);
+  }
+
+  /** Corpo cinemático do veículo: o carro do jogador bate nele. */
+  private bodyOf(model: VehModel, slot: number) {
+    const k = `${model}:${slot}`;
+    let body = this.bodies.get(k);
+    if (!body) {
+      const md = this.size.get(model)!;
+      body = this.physics.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -500 - slot, 0));
+      this.colliders.set(k, this.physics.createCollider(RAPIER.ColliderDesc.cuboid(md.len / 2, md.hei / 2, md.wid / 2).setTranslation(0, md.hei / 2, 0), body));
+      this.bodies.set(k, body);
+    }
+    return body;
+  }
+
+  /** Desvia dos estacionados (e volta para a faixa depois). Devolve o primeiro que ainda está no caminho. */
+  private swerve(v: Veh, E: Edge, half: number, len: number, dt: number) {
+    let want = v.baseLat, blocked = null as { ahead: number; len: number } | null;
+    const look = (e: number, at: number) => { // `at` = posição do veículo medida no trecho e
+      for (const c of this.parkedOn.get(e) ?? []) {
+        const ahead = c.spot.s - at;
+        if (ahead < -(len + c.len) / 2 - 0.5 || ahead > 18 + v.v * 1.5) continue;
+        const limit = c.off - c.wid / 2 - half - 0.15 - this.edges[e].off;
+        want = Math.min(want, limit);
+        if (!v.leaving && v.lat > limit + 0.1 && ahead > 0 && (!blocked || ahead < blocked.ahead)) blocked = { ahead, len: c.len };
+      }
+    };
+    look(v.e, v.s);
+    if (v.next >= 0 && E.len - v.s < 30) look(v.next, v.s - E.len);
+    const rate = Math.min(1.8, v.v * (v.leaving ? 0.42 : 0.25)) * dt;
+    v.lat += Math.max(-rate, Math.min(rate, want - v.lat));
+    if (v.leaving && v.lat - want < 0.1) v.leaving = false;
+    return blocked;
   }
 
   private lane(e: Edge, s: number, lat: number): [number, number] {
@@ -186,10 +413,11 @@ export class Traffic {
     const [x, z] = this.lane(E, s, Math.max(0, lat));
     if (Math.hypot(x - p.x, z - p.z) < 15) return;
     for (const o of this.vehicles) if (Math.hypot(o.x - x, o.z - z) < 12) return;
+    if (this.parkedOn.get(ei)?.some((c) => c.spot.s > s - 7 && c.spot.s < s + 14)) return; // sem espaço para desviar
     const slot = free.pop()!;
     const v: Veh = {
       id: this.nextId++, type, model, slot, rider: null, roll: 0, steer: 0, e: ei, s, v: E.vmax * TYPE_SPEED[type] * 0.7, vf: TYPE_SPEED[type] * (0.85 + Math.random() * 0.25),
-      lat: Math.max(0, lat), next: -1, turn: null, x, z, yaw: Math.atan2(-E.uz, E.ux), wait: 0, nudge: 0, spin: 0, vturn: 99, blockedByPlayer: false,
+      lat: Math.max(0, lat), baseLat: Math.max(0, lat), leaving: false, next: -1, turn: null, x, z, yaw: Math.atan2(-E.uz, E.ux), wait: 0, nudge: 0, spin: 0, vturn: 99, blockedByPlayer: false,
     };
     v.next = this.chooseNext(ei, type);
     this.setTurnSpeed(v);
@@ -205,16 +433,7 @@ export class Traffic {
         r.herd.setColors(v.rider.slot, { ...personColors(), body: C(pick(MOTO_COLORS)) }); // body = capacete
       }
     }
-    // corpo cinemático: o carro do jogador bate nos veículos
-    const k = `${model}:${slot}`;
-    if (!this.bodies.has(k)) {
-      const md = this.size.get(model)!;
-      const body = this.physics.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -500 - slot, 0));
-      this.colliders.set(k, this.physics.createCollider(RAPIER.ColliderDesc.cuboid(md.len / 2, md.hei / 2, md.wid / 2).setTranslation(0, md.hei / 2, 0), body));
-      this.bodies.set(k, body);
-    }
-    const body = this.bodies.get(k)!;
-    body.setTranslation({ x, y: this.H(x, z), z }, true);
+    this.bodyOf(model, slot).setTranslation({ x, y: this.H(x, z), z }, true);
   }
 
   private remove(i: number) {
@@ -260,6 +479,8 @@ export class Traffic {
     for (let k = 0; k < tries && this.vehicles.length < this.target; k++) this.spawn(p, this.initial ? 25 : 120, 290);
     this.initial = false;
 
+    this.updateParked(dt, p);
+
     const list = this.vehicles;
     for (const v of list) {
       const E = this.edges[v.e];
@@ -282,8 +503,11 @@ export class Traffic {
       check(p.x, p.z, 4.4, 2.0);
       v.blockedByPlayer = gap < before && gap < 6;
 
-      const vmax = E.vmax * v.vf;
+      const inWay = v.turn ? null : this.swerve(v, E, md.wid / 2, md.len, dt);
+      const vmax = E.vmax * v.vf * (v.leaving ? 0.45 : 1);
       let vT = Math.min(vmax, Math.max(0, gap - 2.2) * 1.1);
+      // ainda não abriu o suficiente para passar pelo estacionado: chega devagar
+      if (inWay) vT = Math.min(vT, Math.max(1.5, (inWay.ahead - (md.len + inWay.len) / 2 - 1) * 1.1));
       if (!v.turn) {
         const toTurn = E.len - E.R - v.s;
         vT = Math.min(vT, Math.sqrt(v.vturn * v.vturn + 2 * 2.5 * Math.max(0, toTurn)));
@@ -291,7 +515,8 @@ export class Traffic {
         if (this.deg[E.b] >= 3 && toTurn < 12) {
           const r = this.reserved.get(E.b);
           if (r && r.id !== v.id && this.clock - r.t < 6) vT = Math.min(vT, Math.max(0, toTurn - 1.5) * 0.9);
-          else if (!r || r.id !== v.id) this.reserved.set(E.b, { id: v.id, t: this.clock });
+          // só reserva quem é o primeiro da fila; senão o da frente esperaria pelo de trás
+          else if ((!r || r.id !== v.id) && gap > toTurn) this.reserved.set(E.b, { id: v.id, t: this.clock });
         }
       }
       v.v = v.v < vT ? Math.min(vT, v.v + 2.6 * dt) : Math.max(vT, v.v - 8 * dt);
@@ -369,6 +594,8 @@ export class Traffic {
 // ---------------------------------------------------------------------------------------------
 const WALKERS = { man: 60, woman: 34, dress: 30, shiba: 14, husky: 5 };
 type Walker = keyof typeof WALKERS;
+/** a pessoa espera a porta abrir um pouco atrás do banco, fora do giro da porta */
+const STAND_BACK = 0.35;
 interface Ped {
   model: Walker; dog: boolean; anim: Player3D; scale: number;
   /** dono que o cachorro acompanha (null = cachorro solto ou pessoa) */
@@ -377,6 +604,8 @@ interface Ped {
   pause: number; pose: 'idle' | 'sniff'; gone: boolean;
   /** atravessando a rua (não para no meio) */
   crossing: boolean;
+  /** indo pegar um carro estacionado */
+  board: { car: Parked; step: 'corner' | 'wait' | 'side' | 'door' | 'open' | 'enter'; end: number; t: number } | null;
   r: number; k: number; dir: number; side: number; x: number; z: number; yaw: number; speed: number;
   slot: number; decided: string; fall: number; vx: number; vz: number;
   /** timbre da voz (1 = médio; >1 mais agudo) */
@@ -392,10 +621,14 @@ export class Pedestrians {
   readonly list: Ped[] = [];
   /** atropelamentos deste quadro (consumidos pelos efeitos sonoros) */
   readonly hits: { x: number; z: number; voice: number; force: number }[] = [];
+  /** de onde vêm os carros estacionados que as pessoas pegam */
+  traffic: Traffic | null = null;
+  private boardTimer = 4;
   private target = 0;
   private targetTimer = 0;
   private initial = true;
   private readonly m4 = new THREE.Matrix4();
+  private readonly m5 = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly e3 = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly one = new THREE.Vector3(1, 1, 1);
@@ -486,7 +719,7 @@ export class Pedestrians {
     const runner = !dog && Math.random() < 0.05;
     const ped: Ped = {
       ...at, model, dog, slot, owner, anim: new Player3D(h.meta), scale: dog ? 0.8 + Math.random() * 0.3 : 0.94 + Math.random() * 0.12,
-      pause: 0, pose: 'idle', gone: false, crossing: false, yaw: Math.random() * 6.28, decided: '', fall: 0, vx: 0, vz: 0,
+      pause: 0, pose: 'idle', gone: false, crossing: false, board: null, yaw: Math.random() * 6.28, decided: '', fall: 0, vx: 0, vz: 0,
       speed: dog ? 0.8 + Math.random() * 0.5 : runner ? 2.6 + Math.random() * 0.6 : 1.0 + Math.random() * 0.6,
       voice: model === 'man' ? 0.75 + Math.random() * 0.25 : 1.25 + Math.random() * 0.35,
     };
@@ -536,11 +769,7 @@ export class Pedestrians {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const p = this.list[i];
       if (p.owner?.gone || Math.hypot(p.x - player.x, p.z - player.z) > 230) {
-        const h = this.herds.get(p.model)!;
-        h.herd.hide(p.slot);
-        h.free.push(p.slot);
-        p.gone = true;
-        this.list.splice(i, 1);
+        this.dismiss(p);
       }
     }
     const tries = this.initial ? 300 : 2;
@@ -554,9 +783,11 @@ export class Pedestrians {
       const along = rx * pfx + rz * pfz, lat = rx * pfz - rz * pfx;
       const meta = this.herds.get(p.model)!.meta;
       if (p.dog) { this.updateDog(p, dt, player, along, lat, meta); continue; }
+      if (p.board?.step === 'enter') { this.enterCar(p, dt, meta); continue; }
       if (p.fall <= 0 && Math.abs(along) < 2.5 && Math.abs(lat) < 1.2) {
         if (Math.abs(player.speed) > 2.5) {
           p.fall = 4;
+          this.cancelBoard(p);
           this.hits.push({ x: p.x, z: p.z, voice: p.voice, force: Math.min(1, Math.abs(player.speed) / 15) });
           const s = Math.min(8, Math.abs(player.speed) * 0.5) * Math.sign(player.speed);
           p.vx = pfx * s + (lat >= 0 ? pfz : -pfz) * 2;
@@ -572,10 +803,91 @@ export class Pedestrians {
         p.x += p.vx * dt; p.z += p.vz * dt;
         p.vx *= Math.exp(-dt * 3); p.vz *= Math.exp(-dt * 3);
         p.anim.play('fall', dt / 1.3, dt); // um pouco mais rápido que o original
-      } else this.walk(p, dt, meta);
+      } else if (p.board) this.goToCar(p, dt, meta);
+      else this.walk(p, dt, meta);
       this.draw(p);
     }
+    for (let i = this.list.length - 1; i >= 0; i--) if (this.list[i].board?.step === 'enter' && this.list[i].board!.t > 1.1) this.dismiss(this.list[i]);
+    if ((this.boardTimer -= dt) <= 0) { this.boardTimer = 2.5 + Math.random() * 4; this.sendDriver(player); }
     for (const h of this.herds.values()) h.herd.commit(view);
+  }
+
+  private dismiss(p: Ped) {
+    if (p.board?.step !== 'enter') this.cancelBoard(p);
+    const h = this.herds.get(p.model)!;
+    h.herd.hide(p.slot);
+    h.free.push(p.slot);
+    p.gone = true;
+    this.list.splice(this.list.indexOf(p), 1);
+  }
+
+  private cancelBoard(p: Ped) {
+    if (p.board) { p.board.car.busy = false; p.board.car.doorTo = 0; }
+    p.board = null;
+  }
+
+  /** De tempos em tempos alguém que passa perto de um carro estacionado é o dono dele (de preferência à vista do jogador). */
+  private sendDriver(player: Player) {
+    if (!this.traffic || this.list.reduce((n, p) => n + (p.board ? 1 : 0), 0) >= 4) return;
+    const walkers = this.list
+      .filter((p) => !p.dog && !p.board && p.fall <= 0 && !p.crossing && !this.list.some((d) => d.owner === p))
+      .map((p) => ({ p, d: Math.hypot(p.x - player.x, p.z - player.z) + (((p.x - player.x) * player.fx + (p.z - player.z) * player.fz) < 0 ? 60 : 0) }))
+      .sort((a, b) => a.d - b.d);
+    for (const { p } of walkers) {
+      const car = this.traffic.findCar(p.x, p.z);
+      if (!car) continue;
+      const fx = Math.cos(car.yaw), fz = -Math.sin(car.yaw);
+      car.busy = true;
+      p.pause = 0;
+      p.board = { car, step: 'corner', end: (p.x - car.x) * fx + (p.z - car.z) * fz >= 0 ? 1 : -1, t: 0 };
+      return;
+    }
+  }
+
+  /** Contorna o carro pela frente ou por trás, espera a rua livre, vai até a porta e abre. */
+  private goToCar(p: Ped, dt: number, meta: ModelMeta) {
+    const b = p.board!, c = b.car, fx = Math.cos(c.yaw), fz = -Math.sin(c.yaw);
+    const out = c.seat.z - meta.clips!.enter.side!; // lado de fora da porta
+    const edge = b.end * (c.len / 2 + 0.55);
+    b.t += dt;
+    const [lx, lz] = b.step === 'corner' ? [edge, c.wid / 2 + 0.9] : b.step === 'wait' ? [edge, -0.1] : b.step === 'side' ? [edge, out] : [c.seat.x - STAND_BACK, out];
+    const tx = c.x + fx * lx - fz * lz, tz = c.z + fz * lx + fx * lz;
+    const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
+    if (b.step === 'open') {
+      // de frente para a porta enquanto ela abre
+      this.turn(p, -fz, fx, dt);
+      p.anim.play('idle', dt / meta.clips!.idle.dur, dt);
+      if (c.door > 0.95 && b.t > 0.6) { b.step = 'enter'; b.t = 0; p.anim.cut('enter'); }
+      return;
+    }
+    if (d > 0.12) {
+      const sp = Math.max(1.2, Math.min(1.7, p.speed)), st = Math.min(d, sp * dt);
+      p.x += (dx / d) * st; p.z += (dz / d) * st;
+      this.turn(p, dx, dz, dt);
+      this.step(p, 'walk', sp, dt, meta);
+      return;
+    }
+    if (b.step === 'corner') { b.step = 'wait'; b.t = 0; }
+    else if (b.step === 'wait') {
+      // olha a rua antes de ir para o lado do motorista
+      if (b.t > 0.4 && (b.t > 14 || this.traffic!.clearRoad(c, null, 24))) { b.step = 'side'; b.t = 0; }
+      else { this.turn(p, fz, -fx, dt); p.anim.play('idle', dt / meta.clips!.idle.dur, dt); }
+    } else if (b.step === 'side') { b.step = 'door'; b.t = 0; }
+    else { b.step = 'open'; b.t = 0; c.doorTo = 1; }
+  }
+
+  /** Entra e senta; a pessoa passa a seguir o carro e some quando a porta fecha. */
+  private enterCar(p: Ped, dt: number, meta: ModelMeta) {
+    const b = p.board!, c = b.car;
+    if (b.t < 1) {
+      b.t = Math.min(1, b.t + dt / meta.clips!.enter.dur);
+      p.anim.play('enter', dt / meta.clips!.enter.dur, dt);
+      if (b.t >= 1) c.doorTo = 0;
+    } else if (c.door === 0) { b.t = 2; c.leaveIn = 0.8 + Math.random(); }
+    const up = c.seat.y * Math.min(1, Math.max(0, (b.t - 0.15) / 0.6));
+    this.m5.makeTranslation(c.seat.x - STAND_BACK * (1 - Math.min(1, b.t / 0.7)), up, c.seat.z);
+    this.m4.multiplyMatrices(c.m, this.m5);
+    this.herds.get(p.model)!.herd.set(p.slot, this.m4, p.anim.a, p.anim.b, p.anim.w);
   }
 
   /** Segue o caminho pela calçada, com paradas de vez em quando. */

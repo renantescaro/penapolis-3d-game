@@ -9,13 +9,15 @@ import * as THREE from 'three';
  */
 export type CrowdName = 'man' | 'woman' | 'dress' | 'biker' | 'shiba' | 'husky' | 'sedan' | 'hatch' | 'suv' | 'pickup' | 'moto' | 'bike';
 export type SlotColors = Partial<Record<'body' | 'shirt' | 'pants' | 'skin' | 'hair' | 'coat' | 'coat2', THREE.Color>>;
-export interface Clip { start: number; n: number; dur: number; loop: boolean; stride?: number; gear?: number }
+export interface Clip { start: number; n: number; dur: number; loop: boolean; stride?: number; gear?: number; side?: number }
 type Chunk = [number, number];
 interface Lod { verts: number; tris: number; pos: Chunk; nrm: Chunk | null; col: Chunk; bone: Chunk; idx: Chunk }
 export interface ModelMeta {
   kind: 'person' | 'dog' | 'car' | 'moto' | 'bike'; len: number; wid: number; hei: number; scale: number; lods: Lod[];
   clips?: Record<string, Clip>; nBones?: number; nFrames?: number; anim?: Chunk;
-  wheelR?: number; bones?: { p: number[]; spin: number; steer: number; sx: number }[];
+  wheelR?: number; bones?: { p: number[]; spin: number; steer: number; sx: number; door?: number }[];
+  /** porta do motorista: [x de trás, x da dobradiça, y da soleira] */
+  door?: [number, number, number];
 }
 
 export class ModelKit {
@@ -33,6 +35,40 @@ export class ModelKit {
   i8 = ([o, n]: Chunk) => new Int8Array(this.buf, this.base + o, n);
   u8 = ([o, n]: Chunk) => new Uint8Array(this.buf, this.base + o, n);
   u16 = ([o, n]: Chunk) => new Uint16Array(this.buf, this.base + o, n);
+}
+
+export const CAR_MODELS = ['sedan', 'hatch', 'suv', 'pickup'] as const;
+export type CarModel = (typeof CAR_MODELS)[number];
+
+/** Peças soltas de um carro (malha de perto), para o carro do jogador: uma geometria por osso e tipo de material. */
+export function carParts(kit: ModelKit, name: CarModel) {
+  const meta = kit.models[name], lod = meta.lods[0];
+  const P = kit.i16(lod.pos), N = kit.i8(lod.nrm!), C = kit.u8(lod.col), B = kit.u8(lod.bone), I = kit.u16(lod.idx);
+  const k = meta.scale / 32767;
+  type Look = 'paint' | 'glass' | 'trim';
+  const groups = new Map<string, { bone: number; right: boolean; look: Look; pos: number[]; nrm: number[]; col: number[] }>();
+  for (let t = 0; t < I.length; t += 3) {
+    const i = I[t], bone = B[i * 4], right = P[i * 4 + 2] > 0;
+    // vidro: cinza-escuro neutro usado só nas janelas dos modelos
+    const c = C[i * 4], look: Look = C[i * 4 + 3] ? 'paint' : bone !== 1 && bone !== 2 && bone !== 3 && C[i * 4 + 1] === c && (c === 47 || c === 68) ? 'glass' : 'trim';
+    const key = `${bone}:${bone === 1 && right}:${look}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { bone, right, look, pos: [], nrm: [], col: [] }));
+    for (let q = 0; q < 3; q++) {
+      const v = I[t + q] * 4;
+      g.pos.push(P[v] * k, P[v + 1] * k, P[v + 2] * k);
+      g.nrm.push(N[v] / 127, N[v + 1] / 127, N[v + 2] / 127);
+      for (let w = 0; w < 3; w++) g.col.push((C[v + w] / 255) ** 2.2);
+    }
+  }
+  return [...groups.values()].map((g) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nrm, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(g.col, 3));
+    geo.computeBoundingBox();
+    return { bone: g.bone, right: g.right, look: g.look, geo };
+  });
 }
 
 const MAX_COLORS = 4;
@@ -62,10 +98,10 @@ void crowd( const in vec3 p, const in vec3 n ) {
 
 const PARS_VEHICLE = /* glsl */ `
 uniform vec4 uPivot[6]; // xyz = eixo, w = quanto gira com a roda
-uniform vec2 uSteer[6]; // x = eixo do esterço, y = quanto esterça
+uniform vec3 uSteer[6]; // x = eixo do esterço, y = quanto esterça, z = quanto abre com a porta
 uniform float uScale;
 attribute vec4 aBone;
-attribute vec4 iAnim; // giro das rodas, esterço
+attribute vec4 iAnim; // giro das rodas, esterço, abertura da porta
 vec3 cPos, cNrm;
 void crowd( const in vec3 p, const in vec3 n ) {
   int b = int( aBone.x + 0.5 );
@@ -76,7 +112,7 @@ void crowd( const in vec3 p, const in vec3 n ) {
   cPos.xy = m * ( cPos.xy - pv.xy ) + pv.xy;
   cNrm = n;
   cNrm.xy = m * cNrm.xy;
-  a = iAnim.y * uSteer[b].y; s = sin( a ); c = cos( a );
+  a = iAnim.y * uSteer[b].y + iAnim.z * uSteer[b].z; s = sin( a ); c = cos( a );
   m = mat2( c, - s, s, c );
   vec2 o = vec2( uSteer[b].x, pv.z );
   cPos.xz = m * ( cPos.xz - o ) + o;
@@ -114,9 +150,9 @@ export class Herd {
       t.needsUpdate = true;
       uniforms.uAnim = { value: t };
     } else {
-      const b = Array.from({ length: 6 }, (_, i) => meta.bones![i] ?? { p: [0, 0, 0], spin: 0, steer: 0, sx: 0 });
+      const b = Array.from({ length: 6 }, (_, i) => meta.bones![i] ?? { p: [0, 0, 0], spin: 0, steer: 0, sx: 0, door: 0 });
       uniforms.uPivot = { value: b.map((x) => new THREE.Vector4(x.p[0], x.p[1], x.p[2], x.spin)) };
-      uniforms.uSteer = { value: b.map((x) => new THREE.Vector2(x.sx, x.steer)) };
+      uniforms.uSteer = { value: b.map((x) => new THREE.Vector3(x.sx, x.steer, x.door ?? 0)) };
     }
     const pars = meta.anim ? PARS_ANIM : PARS_VEHICLE;
     const key = meta.anim ? 'crowd-anim' : 'crowd-vehicle';
@@ -182,7 +218,7 @@ export class Herd {
     this.slotIdx.forEach((s, k) => c[s]?.toArray(this.cols, (i * MAX_COLORS + k) * 3));
   }
 
-  /** Pessoas/cachorros: a, b = quadros e w = mistura. Veículos: a = giro das rodas e b = esterço. */
+  /** Pessoas/cachorros: a, b = quadros e w = mistura. Veículos: a = giro das rodas, b = esterço e w = abertura da porta (rad). */
   set(i: number, world: THREE.Matrix4, a = 0, b = 0, w = 0) {
     this.used[i] = 1;
     world.toArray(this.mat, i * 16);
@@ -258,6 +294,9 @@ export class Player3D {
   private fade = 0;
 
   constructor(private meta: ModelMeta, start = Math.random()) { this.t = start; }
+
+  /** Troca de clipe sem transição (o novo já começa na pose atual). */
+  cut(name: string) { this.clip = name; this.t = 0; this.fade = 0; }
 
   /** adv = quanto do ciclo avança neste quadro (1 = ciclo inteiro). */
   play(name: string, adv: number, dt: number) {

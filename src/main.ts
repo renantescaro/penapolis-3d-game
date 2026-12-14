@@ -13,7 +13,7 @@ import { Navigator } from './navigation';
 import { BigMap } from './bigMap';
 import { Census } from './census';
 import { Traffic, Pedestrians } from './traffic';
-import { ModelKit, View } from './crowd';
+import { CAR_MODELS, ModelKit, View } from './crowd';
 import { Radio } from './radio';
 import { Sfx, type CarState } from './sfx';
 import { setupTouch } from './touch';
@@ -107,14 +107,17 @@ async function main() {
 
   const input = new Input();
   const touch = setupTouch(); // controles na tela em celular/tablet
-  const car = new Car(physics, scene, world.spawn.pos, world.spawn.yaw);
+  // modelo sorteado a cada partida (?carro=sedan|hatch|suv|pickup escolhe um)
+  const wanted = CAR_MODELS.find((m) => m === new URLSearchParams(location.search).get('carro'));
+  const car = new Car(physics, scene, world.spawn.pos, world.spawn.yaw, kit, wanted);
   // trânsito e pedestres com densidade pelo IBGE
   const census = new Census(map);
   const traffic = new Traffic(map, scene, physics, world.heightAt, census, kit);
   const peds = new Pedestrians(map, scene, world.heightAt, census, kit);
+  peds.traffic = traffic;
   const view3d = new View();
   if (import.meta.env.DEV) {
-    (window as unknown as Record<string, unknown>).__city = { traffic, peds, scene, camera, renderer, get sfx() { return sfx; } };
+    (window as unknown as Record<string, unknown>).__city = { car, traffic, peds, scene, camera, renderer, get sfx() { return sfx; } };
     // atalho de depuração: __tp(x, z, yaw) teleporta o carro
     (window as unknown as Record<string, unknown>).__tp = (x: number, z: number, yaw = 0) => {
       car.body.setTranslation({ x, y: world.heightAt(x, z) + 1.2, z }, true);

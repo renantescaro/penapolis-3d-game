@@ -2,7 +2,8 @@
 //  - só as animações usadas, amostradas como matrizes de osso (a GPU anima tudo, sem esqueleto na CPU);
 //  - poses de pilotar moto e de pedalar criadas aqui, por cinemática inversa;
 //  - duas versões de cada malha: completa (perto) e simplificada (longe);
-//  - rodas, guidão e pedais viram "ossos" com pivô próprio.
+//  - rodas, guidão, pedais e a porta do motorista viram "ossos" com pivô próprio;
+//  - a animação de entrar no carro e sentar ao volante também é criada aqui.
 // Convenção de saída: metros, +X = frente, y = 0 no chão, +Z = direita.
 // Uso: node scripts/build-models.mjs   (antes: node scripts/fetch-models.mjs)
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -167,6 +168,60 @@ function putMesh(mesh, normals, scale) {
 }
 const maxAbs = (tris) => Math.max(...tris.flat().map((v) => Math.max(Math.abs(v.p.x), Math.abs(v.p.y), Math.abs(v.p.z))));
 
+// ---------- porta do motorista ----------
+const lerpV = (a, b, t) => ({ ...a, p: a.p.clone().lerp(b.p, t), n: a.n.clone().lerp(b.n, t).normalize() });
+/** Corta um triângulo por um plano (eixo k em `at`): [partes do lado maior, partes do lado menor]. */
+function cut(tri, k, at) {
+  const side = (keep) => {
+    const poly = [];
+    tri.forEach((a, i) => {
+      const b = tri[(i + 1) % 3], da = (a.p[k] - at) * keep, db = (b.p[k] - at) * keep;
+      if (da >= 0) poly.push(a);
+      if (da * db < 0) poly.push(lerpV(a, b, da / (da - db)));
+    });
+    return poly.length < 3 ? [] : poly.slice(2).map((c, i) => [poly[0], poly[i + 1], c]);
+  };
+  return [side(1), side(-1)];
+}
+/** Recorta a porta da lateral esquerda: ela vira um osso que abre, com forro, e deixa um vão escuro atrás. */
+function carveDoor(tris, [x0, x1, y0, y1], halfW, bone) {
+  const rest = [], door = [];
+  for (const t of tris) {
+    const n = t[0].n.clone().add(t[1].n).add(t[2].n).normalize();
+    if (t[0].b0 !== 0 || n.z > -0.35 || t.some((v) => v.p.z > -0.5 * halfW)) { rest.push(t); continue; }
+    let inside = [t];
+    for (const [k, at, keep] of [['x', x0, 0], ['x', x1, 1], ['y', y0, 0], ['y', y1, 1]]) {
+      const next = [];
+      for (const q of inside) { const c = cut(q, k, at); next.push(...c[keep]); rest.push(...c[1 - keep]); }
+      inside = next;
+    }
+    door.push(...inside);
+  }
+  const DARK = { c: [26, 26, 28], slot: 0 }, LINING = { c: [58, 56, 54], slot: 0 };
+  const out = [...rest], key = (v) => v.p.toArray().map((x) => x.toFixed(3)).join();
+  for (const t of door) {
+    out.push(t.map((v) => ({ ...v, b0: bone, b1: bone })));
+    const back = (dz, look, b) => [t[0], t[2], t[1]].map((v) => ({ ...v, ...look, p: v.p.clone().add(V(0, 0, dz)), n: v.n.clone().negate(), b0: b, b1: b }));
+    out.push(back(0.03, LINING, bone)); // forro da porta
+    out.push(t.map((v) => ({ ...v, ...DARK, p: v.p.clone().setZ(-0.12 * halfW) }))); // fundo do vão
+  }
+  // paredes do vão: as arestas que só um triângulo da porta usa formam o contorno
+  const edges = new Map();
+  for (const t of door) for (let i = 0; i < 3; i++) {
+    const a = t[i], b = t[(i + 1) % 3], k = [key(a), key(b)].sort().join('|');
+    edges.set(k, edges.has(k) ? null : [a, b]);
+  }
+  for (const e of edges.values()) {
+    if (!e) continue;
+    const [a, b] = e, a2 = a.p.clone().setZ(-0.12 * halfW), b2 = b.p.clone().setZ(-0.12 * halfW);
+    const n = b.p.clone().sub(a.p).cross(V(0, 0, 1)).normalize();
+    const w = (p, s) => ({ ...a, ...DARK, p, n: n.clone().multiplyScalar(s) });
+    out.push([w(a.p, 1), w(b.p, 1), w(b2, 1)], [w(a.p, 1), w(b2, 1), w(a2, 1)], [w(b2, -1), w(b.p, -1), w(a.p, -1)], [w(a2, -1), w(b2, -1), w(a.p, -1)]);
+  }
+  if (!door.length) throw new Error('porta vazia');
+  return { tris: out, hinge: V(x1, 0, Math.min(...door.flat().map((v) => v.p.z)) + 0.04) };
+}
+
 // ---------- veículos ----------
 const bbox = (o) => new THREE.Box3().setFromObject(o);
 const frontX = new THREE.Matrix4().makeRotationY(Math.PI / 2); // +Z do glTF -> +X
@@ -252,12 +307,21 @@ function buildVehicle(name, cfg, gltf, sample) {
     const pegs = [...boxes.values()].filter((x) => x.max.y < 3.2 * L && x.max.y - x.min.y < 0.5 * L).reduce((a, x) => a.union(x), new THREE.Box3());
     ride.moto = { seat: [-2.6 * L, 5.95 * L + 0.07], hand: [gr.min.x + 0.04, gr.max.y + 0.01, gr.max.z - 0.06], peg: [(pegs.min.x + pegs.max.x) / 2, pegs.max.y, pegs.max.z - 0.04] };
   }
-  const tris = triangles(g, cfg, sample, boneOf, rule);
+  const far = triangles(g, cfg, sample, boneOf, rule);
   const sz = b.getSize(V());
-  return { tris, meta: { kind: cfg.kind, len: +sz.x.toFixed(2), wid: +Math.min(sz.z, 1.95).toFixed(2), hei: +sz.y.toFixed(2), wheelR: +wheelR.toFixed(3), bones } };
+  let tris = far, door;
+  if (cfg.door) {
+    const r = carveDoor(far, cfg.door, sz.z / 2, bones.length);
+    tris = r.tris;
+    bones.push({ p: [0, 0, r.hinge.z], spin: 0, steer: 0, sx: r.hinge.x, door: -1 });
+    door = cfg.door.slice(0, 3);
+  }
+  return { tris, far, meta: { kind: cfg.kind, len: +sz.x.toFixed(2), wid: +Math.min(sz.z, 1.95).toFixed(2), hei: +sz.y.toFixed(2), wheelR: +wheelR.toFixed(3), bones, door } };
 }
 
 // ---------- pessoas e cachorros ----------
+/** distância (m) entre o banco do motorista e onde a pessoa para, do lado de fora */
+const ENTER_SIDE = 1.12;
 const CLIPS = {
   // nome no jogo: [animação original, quadros por segundo, repete]
   person: { walk: ['Walk', 24, true], run: ['Run', 24, true], idle: ['Idle', 10, true], fall: ['Death', 20, false] },
@@ -331,7 +395,7 @@ function buildAnimated(name, cfg, gltf) {
     if (k === 'walk' || k === 'run') clips[k].stride = +((hi - lo) * 2 * (k === 'run' ? (cfg.kind === 'dog' ? 1.8 : 1.35) : 1)).toFixed(3);
   }
 
-  if (cfg.kind === 'person' && !cfg.noRide) {
+  if (cfg.kind === 'person') {
     const L = (n) => ({ up: B(`UpperLeg${n}`), lo: B(`LowerLeg${n}`), foot: B(`Foot${n}`), arm: B(`UpperArm${n}`), fore: B(`LowerArm${n}`), palm: B(`Palm${n}`) });
     const R = L('R'), Lf = L('L');
     pose(idle, 0);
@@ -363,6 +427,7 @@ function buildAnimated(name, cfg, gltf) {
         aim(l.palm, wp(fing).sub(wp(l.palm)), V(1, -0.35, 0));
       });
     };
+    if (!cfg.noRide) {
     const m = ride.moto, k = ride.bike;
     clips.moto = { start: frames.length, n: 1, dur: 1, loop: true };
     sit(m, 0.3, () => m.peg);
@@ -373,6 +438,24 @@ function buildAnimated(name, cfg, gltf) {
       sit(k, 0.55, (side) => { const a = k.a0 - (i / n) * Math.PI * 2 + (side < 0 ? Math.PI : 0); return [k.crank[0] + Math.cos(a) * k.r + 0.03, k.crank[1] + Math.sin(a) * k.r + 0.02, k.crank[2]]; });
       snap();
     }
+    }
+
+    // entrar no carro: origem no chão, embaixo do banco do motorista; começa do lado de fora, de frente para a porta
+    const local = () => sk.bones.map((x) => [x.position.clone(), x.quaternion.clone()]);
+    sit({ seat: [0, 0.34], hand: [0.46, 0.78, 0.16] }, -0.28, () => [0.64, 0.3, 0.13]);
+    const seated = local(), N = 26, outer = new THREE.Group();
+    outer.add(root);
+    const ease = (a, b, t) => { const u = Math.min(1, Math.max(0, (t - a) / (b - a))); return u * u * (3 - 2 * u); };
+    clips.enter = { start: frames.length, n: N, dur: 1.3, loop: false, side: ENTER_SIDE };
+    for (let i = 0; i < N; i++) {
+      const t = i / (N - 1), low = ease(0.2, 0.85, t), slide = ease(0.1, 0.9, t), spin = ease(0.15, 0.8, t);
+      sk.bones.forEach((x, q) => { x.position.lerpVectors(rest[q][1], seated[q][0], low); x.quaternion.slerpQuaternions(rest[q][2], seated[q][1], low); });
+      outer.position.set(0, 0, -ENTER_SIDE * (1 - slide));
+      outer.rotation.y = (-Math.PI / 2) * (1 - spin); // de frente para o carro -> de frente para o volante
+      outer.updateMatrixWorld(true);
+      snap();
+    }
+    outer.remove(root);
   }
 
   const head = cfg.kind === 'person' ? sk.bones.indexOf(B('Head')) : -1;
@@ -404,16 +487,16 @@ function withHelmet(tris, head) {
 }
 
 // ---------- tudo ----------
-const TARGET = { person: [2200, 330], dog: [2200, 300], car: [3400, 560], moto: [2200, 420], bike: [5800, 420] };
+const TARGET = { person: [2200, 330], dog: [2200, 300], car: [4200, 560], moto: [2200, 420], bike: [5800, 420] };
 const header = { slots: SLOTS, models: {} };
 const order = ['bike', 'moto', ...Object.keys(MODELS).filter((k) => k !== 'bike' && k !== 'moto')]; // poses dependem da bike e da moto
-function emit(name, kind, tris, meta) {
-  const scale = maxAbs(tris);
+function emit(name, kind, tris, meta, farTris = tris) {
+  const scale = Math.max(maxAbs(tris), maxAbs(farTris));
   let near = weld(tris, true);
   const full = near.index.length / 3;
   // de perto fica a malha original (só a picape passa do limite); sem 'Permissive', para não borrar as quinas
   if (full > TARGET[kind][0]) near = simplify(near, TARGET[kind][0], 0.01, ['Prune']).mesh;
-  const far = simplify(weld(tris, false), TARGET[kind][1], 0.08);
+  const far = simplify(weld(farTris, false), TARGET[kind][1], 0.08);
   header.models[name] = { ...meta, scale, lods: [putMesh(near, true, scale), putMesh(far.mesh, false, scale)] };
   console.log(name.padEnd(8), `${full} tri -> perto ${near.index.length / 3} / longe ${far.mesh.index.length / 3} (erro ${far.err.toFixed(3)})`, `${meta.len} x ${meta.wid} x ${meta.hei} m`, meta.clips ? Object.entries(meta.clips).map(([k, c]) => `${k}:${c.n}${c.stride ? `(${c.stride} m)` : ''}`).join(' ') : `${meta.bones.length} peças móveis`);
 }
@@ -425,7 +508,7 @@ for (const name of order) {
     if (name === 'man') emit('biker', 'person', withHelmet(r.tris, r.head), r.meta);
   } else {
     const r = buildVehicle(name, cfg, gltf, sample);
-    emit(name, cfg.kind, r.tris, r.meta);
+    emit(name, cfg.kind, r.tris, r.meta, r.far);
   }
 }
 let js = Buffer.from(JSON.stringify(header));

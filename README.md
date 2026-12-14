@@ -77,6 +77,8 @@ npm run models   # baixa os GLBs para data/raw/models e gera public/models/model
 
 O `build-models.mjs` junta tudo num arquivo só (~1,8 MB, menos da metade com gzip): guarda só as animações usadas, cria as poses de pilotar e de pedalar, separa rodas/guidão/pedais e gera uma malha simplificada para longe. No jogo, cada modelo custa no máximo duas chamadas de desenho por passada, e a animação roda inteira na GPU.
 
+O carro do jogador é sorteado a cada início entre os quatro modelos. Para escolher um, abra com `?carro=sedan`, `hatch`, `suv` ou `pickup`.
+
 ## Estrutura
 
 | Arquivo | O que faz |
@@ -90,7 +92,7 @@ O `build-models.mjs` junta tudo num arquivo só (~1,8 MB, menos da metade com gz
 | `src/places.ts` | placas com nome (texto só nas ~120 mais próximas, em canvas reaproveitado) e modelos 3D de igreja, posto, farmácia, oficina, hospital e escola |
 | `src/channels.ts` | córregos como canais escavados (Maria Chica com 2 m de fundura), interrompidos sob as ruas, com máscara que recorta chão e calçadas |
 | `src/census.ts` | densidade de moradores (grade do Censo 2022) e mix de veículos (frota do IBGE) |
-| `src/traffic.ts` | trânsito (carros, motos, bicicletas, caminhões, ônibus) e pedestres e cachorros nas calçadas |
+| `src/traffic.ts` | trânsito (carros, motos, bicicletas, caminhões, ônibus), carros estacionados, pedestres e cachorros nas calçadas, e pedestres que entram nos estacionados e saem dirigindo |
 | `src/crowd.ts` | pessoas, cachorros, carros, motos e bicicletas em lote: animação na GPU, malha de perto/longe e corte pelo campo de visão |
 | `src/models.ts` | caminhão e ônibus low-poly instanciados |
 | `src/radio.ts` | rádio do carro (Q/E): emissoras reais de Penápolis ao vivo, com chiado de sintonia |
