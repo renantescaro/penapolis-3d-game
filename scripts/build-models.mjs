@@ -3,7 +3,8 @@
 //  - poses de pilotar moto e de pedalar criadas aqui, por cinemática inversa;
 //  - duas versões de cada malha: completa (perto) e simplificada (longe);
 //  - rodas, guidão, pedais e a porta do motorista viram "ossos" com pivô próprio;
-//  - a animação de entrar no carro e sentar ao volante também é criada aqui.
+//  - a animação de entrar no carro e sentar ao volante também é criada aqui;
+//  - "brute" = homem com um taco de beisebol preso à mão direita (para as brigas de trânsito).
 // Convenção de saída: metros, +X = frente, y = 0 no chão, +Z = direita.
 // Uso: node scripts/build-models.mjs   (antes: node scripts/fetch-models.mjs)
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -324,7 +325,7 @@ function buildVehicle(name, cfg, gltf, sample) {
 const ENTER_SIDE = 1.12;
 const CLIPS = {
   // nome no jogo: [animação original, quadros por segundo, repete]
-  person: { walk: ['Walk', 24, true], run: ['Run', 24, true], idle: ['Idle', 10, true], fall: ['Death', 20, false] },
+  person: { walk: ['Walk', 24, true], run: ['Run', 24, true], idle: ['Idle', 10, true], fall: ['Death', 20, false], punch: ['Punch', 24, true], swing: ['SwordSlash', 24, true] },
   dog: { walk: ['Walk', 24, true], run: ['Gallop', 30, true], idle: ['Idle', 10, true], sniff: ['Eating', 12, true] },
 };
 
@@ -459,11 +460,25 @@ function buildAnimated(name, cfg, gltf) {
   }
 
   const head = cfg.kind === 'person' ? sk.bones.indexOf(B('Head')) : -1;
+  // empunhadura da mão direita na pose de origem (espaço da malha): o taco sai do punho pelo lado do polegar,
+  // perpendicular ao antebraço; assim ele acompanha a mão em todas as animações (a espada do SwordSlash vira tacada)
+  let grip = null;
+  if (cfg.kind === 'person') {
+    const bind = (n) => new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(sk.boneInverses[sk.bones.indexOf(B(n))]).invert());
+    const palm = bind('PalmR'), mid = bind('MiddleHandR'), thumb = bind('Thumb1R'), fore = bind('LowerArmR');
+    const arm = palm.clone().sub(fore).normalize();
+    const axis = thumb.clone().sub(palm);
+    axis.addScaledVector(arm, -axis.dot(arm)).normalize();
+    // metros -> unidades da malha: pela escala real do osso (malha de origem -> mundo em metros)
+    const toWorld = skinMat(sk.bones.indexOf(B('PalmR')));
+    const unit = 1 / new THREE.Vector3().setFromMatrixColumn(toWorld, 0).length();
+    grip = { at: palm.clone().lerp(mid, 0.55), axis, bone: remap.get(sk.bones.indexOf(B('PalmR'))), unit };
+  }
   for (const t of tris) for (const v of t) { v.b0 = remap.get(v.b0); v.b1 = remap.get(v.b1); }
   const data = new Uint16Array(frames.length * used.length * 12);
   frames.flat().forEach((x, i) => (data[i] = THREE.DataUtils.toHalfFloat(x)));
   const sz = b.getSize(V());
-  return { tris, head: remap.get(head), meta: { kind: cfg.kind, len: +sz.x.toFixed(2), wid: 0.5, hei: +sz.y.toFixed(2), clips, nBones: used.length, nFrames: frames.length, anim: put(data) } };
+  return { tris, head: remap.get(head), grip, meta: { kind: cfg.kind, len: +sz.x.toFixed(2), wid: 0.5, hei: +sz.y.toFixed(2), clips, nBones: used.length, nFrames: frames.length, anim: put(data) } };
 }
 
 /** Motociclista = homem sem cabelo e com capacete (preso ao osso da cabeça). */
@@ -486,6 +501,33 @@ function withHelmet(tris, head) {
   return out;
 }
 
+/** Taco de beisebol de madeira, preso ao osso da mão (cabo fino, ponta grossa). */
+function withBat(tris, grip) {
+  const u = grip.unit; // metros -> unidades da malha original
+  const out = tris.slice();
+  // seção ao longo do taco: [distância a partir do punho (m), raio (m)]
+  const prof = [[-0.1, 0.022], [-0.085, 0.03], [-0.075, 0.016], [0.25, 0.018], [0.5, 0.03], [0.74, 0.036], [0.78, 0.03], [0.8, 0.0]];
+  const a = grip.axis, side = Math.abs(a.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0);
+  const e1 = side.clone().cross(a).normalize(), e2 = a.clone().cross(e1).normalize();
+  const SEG = 10, wood = [176, 122, 66], knob = [60, 44, 34];
+  const ring = (d, r) => Array.from({ length: SEG }, (_, k) => {
+    const t = (k / SEG) * Math.PI * 2, n = e1.clone().multiplyScalar(Math.cos(t)).addScaledVector(e2, Math.sin(t));
+    return { p: grip.at.clone().addScaledVector(a, d * u).addScaledVector(n, r * u), n };
+  });
+  const vtx = (q, c) => ({ p: q.p, n: q.n, c, slot: 0, b0: grip.bone, b1: grip.bone, w0: 1 });
+  for (let i = 0; i + 1 < prof.length; i++) {
+    const A = ring(...prof[i]), Bq = ring(...prof[i + 1]), c = i < 2 ? knob : wood;
+    for (let k = 0; k < SEG; k++) {
+      const k2 = (k + 1) % SEG;
+      out.push([vtx(A[k], c), vtx(Bq[k], c), vtx(Bq[k2], c)], [vtx(A[k], c), vtx(Bq[k2], c), vtx(A[k2], c)]);
+    }
+  }
+  // tampa do cabo
+  const cap = ring(...prof[0]), ctr = { p: grip.at.clone().addScaledVector(a, prof[0][0] * u), n: a.clone().negate() };
+  for (let k = 0; k < SEG; k++) out.push([vtx(ctr, knob), vtx(cap[(k + 1) % SEG], knob), vtx(cap[k], knob)]);
+  return out;
+}
+
 // ---------- tudo ----------
 const TARGET = { person: [2200, 330], dog: [2200, 300], car: [4200, 560], moto: [2200, 420], bike: [5800, 420] };
 const header = { slots: SLOTS, models: {} };
@@ -505,7 +547,10 @@ for (const name of order) {
   if (cfg.kind === 'person' || cfg.kind === 'dog') {
     const r = buildAnimated(name, cfg, gltf);
     emit(name, cfg.kind, r.tris, r.meta);
-    if (name === 'man') emit('biker', 'person', withHelmet(r.tris, r.head), r.meta);
+    if (name === 'man') {
+      emit('biker', 'person', withHelmet(r.tris, r.head), r.meta);
+      emit('brute', 'person', withBat(r.tris, r.grip), r.meta);
+    }
   } else {
     const r = buildVehicle(name, cfg, gltf, sample);
     emit(name, cfg.kind, r.tris, r.meta, r.far);

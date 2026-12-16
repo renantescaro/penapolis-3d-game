@@ -16,6 +16,7 @@ import { Esquina } from './esquina';
 import { Terminal } from './terminal';
 import { Prefeitura } from './prefeitura';
 import { Clube, GeneralCar, Penasoft, Saikoo } from './lojas';
+import { DistanceCuller } from './culling';
 
 /** Altura do chão em (x, z). Definida em buildWorld a partir do relevo real. */
 let H: (x: number, z: number) => number = () => 0;
@@ -81,16 +82,29 @@ class MeshBuilder {
 
 /** Divide a geometria em blocos de CHUNK metros para o frustum culling descartar o que está fora da tela. */
 const CHUNK = 250;
+/** Prédios e árvores em blocos menores: assim o corte por distância (DistanceCuller) descarta mais. */
+const NEAR_CHUNK = 200;
 class Chunked {
   chunks = new Map<string, MeshBuilder>();
-  constructor(private facade = false) {}
+  constructor(private facade = false, private size = CHUNK) {}
   at(x: number, z: number) {
-    const k = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
+    const k = `${Math.floor(x / this.size)},${Math.floor(z / this.size)}`;
     let b = this.chunks.get(k);
     if (!b) this.chunks.set(k, (b = new MeshBuilder(this.facade)));
     return b;
   }
+  /*
+   * Como MeshBuilder, mas cada triângulo vai para o bloco do seu centro. Uma rua longa fica repartida
+   * pelos blocos por onde passa (antes ela inteira ia para o bloco do seu início e o bloco ficava com
+   * quilômetros de raio, sem nunca sair da tela).
+   */
+  private of(a: V3, b: V3, c: V3) { return this.at((a[0] + b[0] + c[0]) / 3, (a[2] + b[2] + c[2]) / 3); }
+  tri(a: V3, b: V3, c: V3, color: THREE.Color, fa = NO_FACADE, fb = NO_FACADE, fc = NO_FACADE) { this.of(a, b, c).tri(a, b, c, color, fa, fb, fc); }
+  triUp(a: V3, b: V3, c: V3, color: THREE.Color) { this.of(a, b, c).triUp(a, b, c, color); }
+  triAway(a: V3, b: V3, c: V3, ref: V3, color: THREE.Color) { this.of(a, b, c).triAway(a, b, c, ref, color); }
 }
+/** Destino de triângulos: um MeshBuilder ou um Chunked (que reparte por bloco). */
+type Tris = Pick<MeshBuilder, 'tri' | 'triUp' | 'triAway'>;
 
 // hash determinístico 0..1 a partir de um inteiro
 const hash = (i: number) => {
@@ -236,6 +250,10 @@ export interface WorldInfo {
   heightAt(x: number, z: number): number;
   terrain: Terrain;
   places: Places;
+  /** Esconde casas, árvores e marcos longe da câmera (chamar update a cada quadro). */
+  culler: DistanceCuller;
+  /** handle do colisor do chão (malha do relevo) */
+  ground: number;
 }
 
 export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.World, tex: Textures): WorldInfo {
@@ -260,9 +278,10 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   useHoleMask(groundMat, hole);
   if (praca) useHoleMask(groundMat, praca.mask(), 'P'); // o piso da praça é desenhado à parte
   const ground = new THREE.Mesh(terrain.geometry(), groundMat);
+  ground.matrixAutoUpdate = false;
   ground.receiveShadow = true;
   scene.add(ground);
-  physics.createCollider(terrain.collider().setFriction(1));
+  const groundCollider = physics.createCollider(terrain.collider().setFriction(1));
 
   // (áreas — praças, matas, água — são pintadas na textura do chão: ver useAreaMap)
 
@@ -315,34 +334,35 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   };
   for (const r of map.roads) {
     const col = C(ROAD_COLOR[r.t] ?? '#55565a');
-    const [sx, sz] = [r.p[0], r.p[1]];
     if (r.t === 'cycleway') {
       // ciclovia: faixa vermelha pintada um pouco acima do asfalto (quando corre junto da rua não pisca com ele)
-      ribbon(markC.at(sx, sz), r.p, r.w / 2, 0.1, col, true);
+      ribbon(markC, r.p, r.w / 2, 0.1, col, true);
       continue;
     }
     if (PATHS.has(r.t)) {
       // calçadão/trilha: some onde passa por cima do asfalto
-      for (const run of offAsphalt(r.p, r.w / 2 - 0.3)) ribbon(roadC.at(run[0], run[1]), run, r.w / 2, 0.08, col, true);
+      for (const run of offAsphalt(r.p, r.w / 2 - 0.3)) ribbon(roadC, run, r.w / 2, 0.08, col, true);
       continue;
     }
     if (SIDEWALK_TYPES.has(r.t)) {
       // só as faixas laterais (o meio fica embaixo da rua); meio-fio e calçada lado a lado, sem sobrepor
-      ribbon(sidewalkC.at(sx, sz), r.p, r.w / 2 + SIDEWALK, 0.05, swColor, true, r.w / 2 + 0.25);
-      ribbon(sidewalkC.at(sx, sz), r.p, r.w / 2 + 0.25, 0.06, curbColor, true, r.w / 2 - 0.15);
+      ribbon(sidewalkC, r.p, r.w / 2 + SIDEWALK, 0.05, swColor, true, r.w / 2 + 0.25);
+      ribbon(sidewalkC, r.p, r.w / 2 + 0.25, 0.06, curbColor, true, r.w / 2 - 0.15);
     }
-    ribbon(roadC.at(sx, sz), r.p, r.w / 2, 0.08, col, true);
-    if (r.w >= 7 && r.t !== 'track') dashes(markC.at(sx, sz), r.p, 0.11, r.oneway ? white : yellow);
+    ribbon(roadC, r.p, r.w / 2, 0.08, col, true);
+    if (r.w >= 7 && r.t !== 'track') dashes(markC, r.p, 0.11, r.oneway ? white : yellow);
   }
   // canais (Córrego Maria Chica etc.): taludes, fundo, fio de água e muros de cabeceira nos bueiros
   const canalC = new Chunked();
-  for (const pc of channels.pieces) canal(canalC.at(pc.p[0], pc.p[1]), waterC.at(pc.p[0], pc.p[1]), pc);
+  for (const pc of channels.pieces) canal(canalC, waterC, pc);
   const slab = { ...tex.slab, map: tex.slab.map.clone() };
   addFlat(scene, canalC, 0, slab, undefined, false);
   addFlat(scene, waterC, 2, undefined, undefined, false);
   addFlat(scene, sidewalkC, 3, tex.sidewalk, tex.sidewalkNormal, true);
   addFlat(scene, roadC, 5, tex.asphalt, tex.asphaltNormal);
   addFlat(scene, markC, 6);
+  // daqui em diante (postes, prédios, placas, marcos, árvores) tudo vai para o corte por distância
+  const firstNear = scene.children.length;
   streetLights(map, scene, physics);
 
   // ---------- prédios ----------
@@ -351,7 +371,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   escola?.styles(map, styles);
   praca?.styles(map, styles);
   for (const m of marcos) m.styles(map, styles);
-  const bC = new Chunked(true);
+  const bC = new Chunked(true, NEAR_CHUNK);
   const colV: number[] = [];
   const colI: number[] = [];
   // casas que invadem a calçada diminuem até ficarem fora dela (ver fitHouse)
@@ -444,7 +464,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const treeChunks = new Map<string, number[]>();
   for (let i = 0; i < map.trees.length / 2; i++) {
     if (praca?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || noveJulho?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || escola?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || marcos.some((m) => m.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]))) continue;
-    const k = `${Math.floor(map.trees[i * 2] / CHUNK)},${Math.floor(map.trees[i * 2 + 1] / CHUNK)}`;
+    const k = `${Math.floor(map.trees[i * 2] / NEAR_CHUNK)},${Math.floor(map.trees[i * 2 + 1] / NEAR_CHUNK)}`;
     if (!treeChunks.has(k)) treeChunks.set(k, []);
     treeChunks.get(k)!.push(i);
   }
@@ -473,6 +493,10 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
     }
   }
 
+  // casas, árvores e marcos entram em grupos por célula, desenhados depois do chão e do asfalto
+  const culler = new DistanceCuller(scene);
+  culler.adopt(firstNear);
+
   // ---------- consultas: nome da rua e ponto de partida ----------
   const grid = new SegGrid(40);
   for (const r of map.roads) grid.addRoad(r);
@@ -480,7 +504,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   // começa na Maria Chica, chegando na Prefeitura
   const prefeitura = marcos.find((m) => m instanceof Prefeitura);
   const spawn = prefeitura?.spawn(H) ?? spawnAtCrossing(map, SPAWN.road, SPAWN.crossing, SPAWN.before) ?? spawnNearCenter(map);
-  return { spawn, streetAt: (x, z) => grid.nearestName(x, z, 14), heightAt: (x, z) => terrain.heightAt(x, z), terrain, places };
+  return { spawn, streetAt: (x, z) => grid.nearestName(x, z, 14), heightAt: (x, z) => terrain.heightAt(x, z), terrain, places, culler, ground: groundCollider.handle };
 }
 
 /** Ponto de partida do jogo: na `road`, `before` metros antes do cruzamento com `crossing`, virado para a esquina. */
@@ -605,6 +629,7 @@ function addFlat(scene: THREE.Scene, c: Chunked, layer: number, detail?: DetailT
     const mesh = new THREE.Mesh(b.geometry(), mat);
     mesh.receiveShadow = true;
     mesh.renderOrder = layer;
+    mesh.matrixAutoUpdate = false; // estática: sem recalcular a matriz a cada quadro
     scene.add(mesh);
   }
 }
@@ -612,7 +637,7 @@ function addFlat(scene: THREE.Scene, c: Chunked, layer: number, detail?: DetailT
 const CANAL = { lip: C('#cfcac0'), concrete: C('#a29e94'), earth: C('#7b7150'), bottom: C('#5e5646'), water: C('#5b7a70'), pipe: C('#141414') };
 
 /** Seção trapezoidal do canal ao longo do trecho, com borda de concreto, fio de água e muros nas pontas. */
-function canal(b: MeshBuilder, w: MeshBuilder, pc: Piece) {
+function canal(b: Tris, w: Tris, pc: Piece) {
   const p = pc.p, n = p.length / 2;
   const concrete = /* canal urbano revestido */ pc.d >= 2;
   const wall = concrete ? CANAL.concrete : CANAL.earth;
@@ -690,7 +715,7 @@ function subdivide(a: P2, b: P2, c: P2, maxEdge: number, emit: (a: P2, b: P2, c:
 }
 
 /** Faixa (ribbon) ao longo de uma polilinha, com junções em "miter" e discos nas pontas, apoiada no relevo (off m acima). */
-function ribbon(b: MeshBuilder, pIn: number[], hw: number, off: number, color: THREE.Color, caps: boolean, inner = 0) {
+function ribbon(b: Tris, pIn: number[], hw: number, off: number, color: THREE.Color, caps: boolean, inner = 0) {
   const p = densify(pIn);
   const n = p.length / 2;
   if (n < 2) return;
@@ -780,7 +805,7 @@ function useAreaMap(m: THREE.Material, map: MapData, extent: number) {
 }
 
 /** Faixa central tracejada (3 m pintado, 5 m vazio), evitando os cruzamentos nas pontas. y = altura acima do chão. */
-function dashes(b: MeshBuilder, p: number[], y: number, color: THREE.Color) {
+function dashes(b: Tris, p: number[], y: number, color: THREE.Color) {
   let total = 0;
   for (let i = 0; i < p.length - 2; i += 2) total += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
   let acc = 0;

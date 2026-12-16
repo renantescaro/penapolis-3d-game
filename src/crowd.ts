@@ -7,7 +7,7 @@ import * as THREE from 'three';
  * O arquivo public/models/models.bin é gerado por scripts/build-models.mjs.
  * +X = frente, y = 0 no chão.
  */
-export type CrowdName = 'man' | 'woman' | 'dress' | 'biker' | 'shiba' | 'husky' | 'sedan' | 'hatch' | 'suv' | 'pickup' | 'moto' | 'bike';
+export type CrowdName = 'man' | 'woman' | 'dress' | 'biker' | 'brute' | 'shiba' | 'husky' | 'sedan' | 'hatch' | 'suv' | 'pickup' | 'moto' | 'bike';
 export type SlotColors = Partial<Record<'body' | 'shirt' | 'pants' | 'skin' | 'hair' | 'coat' | 'coat2', THREE.Color>>;
 export interface Clip { start: number; n: number; dur: number; loop: boolean; stride?: number; gear?: number; side?: number }
 type Chunk = [number, number];
@@ -305,7 +305,7 @@ export class Player3D {
       if (this.clip) { this.from = this.w > 0.5 ? this.b : this.a; this.fade = 1; this.t = 0; }
       this.clip = name;
     }
-    this.t = c.loop ? (this.t + adv) % 1 : Math.min(1, this.t + adv);
+    this.t = c.loop ? (((this.t + adv) % 1) + 1) % 1 : Math.min(1, this.t + adv); // adv < 0 = de trás para a frente
     const f = this.t * (c.loop ? c.n : c.n - 1), i = Math.min(c.n - 1, Math.floor(f));
     if (this.fade > 0) {
       this.fade -= dt / 0.25;

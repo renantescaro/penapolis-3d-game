@@ -23,7 +23,7 @@ A imagem compila o jogo com Vite e serve os arquivos estáticos com nginx na por
 
 Em telas de toque aparecem controles na tela: setas para virar, **ACELERAR**, **FREIO/RÉ** e **FREIO DE MÃO**, além de botões para mapa, rádio, buzina, câmera, desvirar e gráficos. Vários dedos funcionam ao mesmo tempo. O HUD fica compacto, e no mapa grande dá para tocar para marcar o destino, arrastar e usar a pinça para zoom. O jogo começa com gráficos baixos e visão curta. Para forçar os controles de toque no computador, abra com `?touch`.
 
-Controles: **W/↑** acelerar · **S/↓** freio/ré · **A/D** virar · **Espaço** freio de mão · **R** desvirar o carro · **C** câmera aérea · **M** mapa/GPS · **Q/E** rádio · **H** buzina · **V** distância de visão (300/450/850 m) · **G** qualidade gráfica (resolução e sombras; GPU integrada começa na média). O contador de FPS fica abaixo da ajuda.
+Controles: **W/↑** acelerar · **S/↓** freio/ré · **A/D** virar · **Espaço** freio de mão · **R** desvirar o carro · **F** sair do carro / entrar num carro (o seu ou qualquer estacionado, que dispara o alarme por 5 s; a pé: **W/S** andar, **A/D** virar, **Espaço** correr) · **C** câmera aérea · **M** mapa/GPS · **Q/E** rádio · **H** buzina · **G** qualidade gráfica (resolução e sombras; GPU integrada começa na média). O contador de FPS fica abaixo da ajuda.
 
 No mapa (**M**): clique para marcar o destino, botão direito limpa, roda do mouse dá zoom e arrastar move. O minimapa passa a mostrar a rota, que é recalculada se você sair do caminho.
 

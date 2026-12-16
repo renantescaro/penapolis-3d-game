@@ -82,6 +82,14 @@ body.touch #touch .pedals { right: calc(14px + env(safe-area-inset-right)); bott
 body.touch #touch .pedals button { width: 74px; height: 74px; font-size: 11px; padding: 0; border-radius: 16px; }
 body.touch #touch .pedals .gas { height: 118px; width: 84px; font-size: 12px; background: #1f7a3a99; }
 body.touch #touch .pedals .brake { background: #a3262699; }
+/* rótulos que mudam com o jogador dirigindo ou a pé (tecla F) */
+.walk { display: none; }
+body.onfoot .walk { display: inline; }
+body.onfoot .drive { display: none; }
+/* sair/entrar no carro: acima dos botões de virar */
+body.touch #touch .door { left: calc(14px + env(safe-area-inset-left)); bottom: calc(112px + env(safe-area-inset-bottom)); }
+body.touch #touch .door button { width: 178px; height: 48px; font-size: 12px; padding: 0; border-radius: 14px; background: #2a4f8a99; }
+body.touch.onfoot #touch .pedals .hb { background: #b8741a99; }
 body.touch #touch .tools { right: calc(10px + env(safe-area-inset-right)); top: calc(8px + env(safe-area-inset-top)); flex-wrap: wrap; justify-content: flex-end; max-width: 60vw; gap: 6px; }
 body.touch #touch .tools button { font-size: 11px; padding: 7px 9px; border-radius: 8px; }
 body.touch #help { display: none; }
@@ -114,6 +122,8 @@ body.touch #radio { top: calc(92px + env(safe-area-inset-top)); bottom: auto; }
   body.touch #touch .steer button { width: 68px; height: 68px; }
   body.touch #touch .pedals button { width: 60px; height: 60px; }
   body.touch #touch .pedals .gas { height: 96px; width: 68px; }
+  body.touch #touch .door { bottom: calc(96px + env(safe-area-inset-bottom)); }
+  body.touch #touch .door button { width: 146px; height: 42px; font-size: 11px; }
   body.touch #speedo { bottom: 120px; }
   body.touch #touch .tools { max-width: 52vw; }
   body.touch #street { left: 12px; top: calc(140px + env(safe-area-inset-top)); max-width: 60vw; }

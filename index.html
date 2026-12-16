@@ -22,11 +22,18 @@
       <div id="street">—</div>
       <div id="speedo"><span id="speed">0</span><small>km/h</small></div>
       <div id="help">
-        <b>W/↑</b> acelerar · <b>S/↓</b> freio/ré<br />
-        <b>A/D</b> virar · <b>Espaço</b> freio de mão<br />
-        <b>R</b> desvirar o carro · <b>C</b> câmera aérea<br />
-        <b>M</b> mapa / GPS · <b>Q/E</b> rádio · <b>H</b> buzina<br />
-        <b>V</b> distância de visão · <b>G</b> gráficos
+        <span class="drive">
+          <b>W/↑</b> acelerar · <b>S/↓</b> freio/ré<br />
+          <b>A/D</b> virar · <b>Espaço</b> freio de mão<br />
+          <b>R</b> desvirar o carro · <b>F</b> sair do carro<br />
+        </span>
+        <span class="walk">
+          <b>W/↑</b> andar · <b>S/↓</b> para trás<br />
+          <b>A/D</b> virar · <b>Espaço</b> correr<br />
+          <b>F</b> entrar no carro (o seu ou um estacionado)<br />
+        </span>
+        <b>C</b> câmera aérea · <b>M</b> mapa / GPS<br />
+        <b>Q/E</b> rádio · <b>H</b> buzina · <b>G</b> gráficos
       </div>
       <div id="radio"></div>
       <div id="fps"></div>
@@ -40,16 +47,19 @@
         <button data-key="KeyD" aria-label="Virar à direita">▶</button>
       </div>
       <div class="pedals">
-        <button data-key="Space" class="hb">FREIO<br />DE MÃO</button>
-        <button data-key="KeyS" class="brake">FREIO<br />RÉ</button>
-        <button data-key="KeyW" class="gas">ACELERAR</button>
+        <button data-key="Space" class="hb"><span class="drive">FREIO<br />DE MÃO</span><span class="walk">CORRER</span></button>
+        <button data-key="KeyS" class="brake"><span class="drive">FREIO<br />RÉ</span><span class="walk">TRÁS</span></button>
+        <button data-key="KeyW" class="gas"><span class="drive">ACELERAR</span><span class="walk">ANDAR</span></button>
+      </div>
+      <div class="door">
+        <button data-key="KeyF"><span class="drive">SAIR DO<br />CARRO</span><span class="walk">ENTRAR NO<br />CARRO</span></button>
       </div>
       <div class="tools">
         <button data-key="KeyM">MAPA</button>
         <button data-key="KeyE">RÁDIO</button>
-        <button data-key="KeyH">BUZINA</button>
+        <button data-key="KeyH" class="drive">BUZINA</button>
         <button data-key="KeyC">CÂMERA</button>
-        <button data-key="KeyR">DESVIRAR</button>
+        <button data-key="KeyR" class="drive">DESVIRAR</button>
         <button data-key="KeyG">GRÁFICOS</button>
       </div>
     </div>

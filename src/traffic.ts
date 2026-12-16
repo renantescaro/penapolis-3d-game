@@ -17,6 +17,12 @@ type VehType = 'car' | 'moto' | 'bike' | 'truck' | 'bus';
 type VehModel = 'sedan' | 'hatch' | 'suv' | 'pickup' | 'moto' | 'bike' | ModelName;
 // carros: em movimento + estacionados
 const CAPACITY: Record<VehModel, number> = { hatch: 24 + 40, sedan: 18 + 28, suv: 12 + 18, pickup: 10 + 18, moto: 30, bike: 14, truck: 6, bus: 4 };
+/** massa (kg) de cada modelo, para a troca de impulso nas batidas */
+const MASS: Record<VehModel, number> = { hatch: 1050, sedan: 1250, suv: 1700, pickup: 1900, moto: 220, bike: 90, truck: 7000, bus: 11000 };
+/** Veículo acertado pelo jogador: vira corpo dinâmico (empurrado, girando, capotando) até ser reciclado. */
+interface Wreck { model: VehModel; slot: number; type: VehType; body: RAPIER.RigidBody; rider: Veh['rider']; len: number; x: number; z: number; age: number; door: number; doorTo: number; gone: boolean }
+/** abaixo disso (m/s de aproximação) é só um toque: o veículo não sai do trânsito */
+const WRECK_SPEED = 3;
 /** modelos de cada tipo e o peso de cada um no sorteio */
 const VARIANTS: Record<VehType, [VehModel, number][]> = {
   car: [['hatch', 42], ['sedan', 28], ['suv', 15], ['pickup', 15]], moto: [['moto', 1]], bike: [['bike', 1]], truck: [['truck', 1]], bus: [['bus', 1]],
@@ -42,7 +48,7 @@ const COATS: [[string, string], number][] = [[['#b5763a', '#e2c79c'], 45], [['#1
 const HAIR = ['#1a1410', '#1a1410', '#2e1f15', '#4a3020', '#7a5a35', '#b08a50', '#8a8a8a'];
 const rnd = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 
-const personColors = (): SlotColors => ({ shirt: C(rnd(SHIRTS)), pants: C(rnd(PANTS)), skin: C(rnd(SKIN)), hair: C(rnd(HAIR)) });
+export const personColors = (): SlotColors => ({ shirt: C(rnd(SHIRTS)), pants: C(rnd(PANTS)), skin: C(rnd(SKIN)), hair: C(rnd(HAIR)) });
 
 export interface Player { x: number; z: number; fx: number; fz: number; speed: number }
 type H = (x: number, z: number) => number;
@@ -51,7 +57,7 @@ interface Edge { a: number; b: number; ax: number; az: number; ux: number; uz: n
 /** Vaga na guia: sempre a mesma vaga, com o mesmo carro, porque tudo sai do `seed`. */
 interface Spot { id: number; e: number; s: number; x: number; z: number; seed: number }
 export interface Parked {
-  spot: Spot; type: 'car'; model: CarModel; slot: number; x: number; z: number; y: number; yaw: number; off: number; wid: number; len: number;
+  spot: Spot; type: 'car'; model: CarModel; color: string; slot: number; x: number; z: number; y: number; yaw: number; off: number; wid: number; len: number;
   /** abertura da porta (0..1) e para onde ela está indo */
   door: number; doorTo: number;
   /** alguém está vindo pegar este carro */
@@ -68,7 +74,21 @@ interface Veh {
   next: number; turn: Turn | null; x: number; z: number; yaw: number; wait: number; nudge: number; spin: number; vturn: number;
   /** parado por causa do jogador (para buzinar) */
   blockedByPlayer: boolean;
+  /** já sorteou se o motorista desce para brigar (uma vez por veículo) */
+  rolled?: boolean;
 }
+/** Briga de trânsito: o motorista do carro batido desce para tirar satisfação (ver roadRage.ts). */
+export interface RageCar {
+  mode: 'fight' | 'bat';
+  /** o carro já parou (o motorista pode descer) */
+  ready(): boolean;
+  /** abre a porta do motorista e devolve onde a pessoa aparece, do lado de fora, virada para fora do carro */
+  exit(): { x: number; z: number; yaw: number };
+  /** o carro foi reciclado (longe do jogador) */
+  gone(): boolean;
+}
+/** chance de o motorista descer para brigar (soco) e de descer com um taco */
+const RAGE_FIGHT = 0.3, RAGE_BAT = 0.1;
 
 /** Trânsito de carros, motos, bicicletas, caminhões e ônibus nas ruas reais, com densidade pelo IBGE. */
 export class Traffic {
@@ -87,6 +107,11 @@ export class Traffic {
   private bodies = new Map<string, RAPIER.RigidBody>();
   private colliders = new Map<string, RAPIER.Collider>();
   readonly vehicles: Veh[] = [];
+  readonly wrecks: Wreck[] = [];
+  /** chamado quando o motorista de um carro batido resolve descer para brigar */
+  onRage: ((c: RageCar) => void) | null = null;
+  /** handle do colisor -> chave `modelo:slot` do corpo */
+  private byCollider = new Map<number, string>();
   private reserved = new Map<number, { id: number; t: number }>();
   private nextId = 1;
   private clock = 0;
@@ -253,7 +278,7 @@ export class Traffic {
     for (const [c, w] of CAR_COLORS) if ((r -= w) < 0) { color = c; break; }
     this.herds.get(model)!.setColors(slot, { body: C(color) });
     const car: Parked = {
-      spot, type: 'car', model, slot, x, z, y: this.H(x, z) + 0.08, yaw: Math.atan2(-E.uz, E.ux), off, wid: md.wid, len: md.len,
+      spot, type: 'car', model, color, slot, x, z, y: this.H(x, z) + 0.08, yaw: Math.atan2(-E.uz, E.ux), off, wid: md.wid, len: md.len,
       door: 0, doorTo: 0, busy: false, leaveIn: 0, m: new THREE.Matrix4(),
       // banco do motorista; y acompanha a altura do teto, para a cabeça não furar nem sumir
       seat: new THREE.Vector3((door[0] + door[1]) / 2 - 0.12, Math.max(-0.14, md.hei - 1.36), -0.38),
@@ -281,6 +306,15 @@ export class Traffic {
     this.herds.get(c.model)!.hide(c.slot);
     this.free.get(c.model)!.push(c.slot);
     this.bodies.get(`${c.model}:${c.slot}`)!.setTranslation({ x: 0, y: -500 - c.slot, z: 0 }, true);
+  }
+
+  /** O jogador pegou este carro estacionado: some da vaga (vira um carro de verdade, com física, em main.ts). */
+  take(c: Parked) {
+    const i = this.parked.indexOf(c);
+    if (i < 0 || c.busy) return false;
+    this.unpark(i, true);
+    this.emptied.set(c.spot.id, c.spot); // a vaga só ganha outro carro quando o jogador se afastar
+    return true;
   }
 
   /** Ninguém vindo por trás (até `back` metros) nem passando ao lado do carro estacionado? */
@@ -329,7 +363,13 @@ export class Traffic {
     if (!body) {
       const md = this.size.get(model)!;
       body = this.physics.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -500 - slot, 0));
-      this.colliders.set(k, this.physics.createCollider(RAPIER.ColliderDesc.cuboid(md.len / 2, md.hei / 2, md.wid / 2).setTranslation(0, md.hei / 2, 0), body));
+      // massa real: vale quando o veículo vira destroço (corpo dinâmico) depois de uma batida
+      const col = this.physics.createCollider(
+        RAPIER.ColliderDesc.cuboid(md.len / 2, md.hei / 2, md.wid / 2).setTranslation(0, md.hei / 2, 0).setMass(MASS[model]).setFriction(0.6).setRestitution(0.1),
+        body,
+      );
+      this.colliders.set(k, col);
+      this.byCollider.set(col.handle, k);
       this.bodies.set(k, body);
     }
     return body;
@@ -450,6 +490,136 @@ export class Traffic {
     this.vehicles.splice(i, 1);
   }
 
+  /** O colisor é de um veículo (do trânsito, estacionado ou destroçado)? */
+  isVehicle(handle: number) { return this.byCollider.has(handle); }
+
+  /**
+   * O carro do jogador (massa `mp`, velocidade `pre` antes do passo da física) encostou no colisor `handle`.
+   * Os veículos são cinemáticos (massa infinita para a física): numa batida de verdade o veículo vira destroço
+   * dinâmico e as velocidades dos dois são refeitas pela conservação do momento, com o giro causado pelo choque fora do centro.
+   * Devolve a velocidade de aproximação (m/s), 0 se não for veículo ou se a física já cuida (destroço).
+   */
+  impact(handle: number, player: RAPIER.RigidBody, pre: { x: number; y: number; z: number }, mp: number): number {
+    const k = this.byCollider.get(handle);
+    if (!k) return 0;
+    const body = this.bodies.get(k)!;
+    if (body.isDynamic()) return 0;
+    const pp = player.translation(), bp = body.translation();
+    let nx = bp.x - pp.x, nz = bp.z - pp.z;
+    const nl = Math.hypot(nx, nz) || 1;
+    nx /= nl; nz /= nl;
+    // quem foi acertado e a que velocidade ia
+    const vi = this.vehicles.findIndex((v) => `${v.model}:${v.slot}` === k);
+    const pi = vi < 0 ? this.parked.findIndex((c) => `${c.model}:${c.slot}` === k) : -1;
+    if (vi < 0 && pi < 0) return 0;
+    const veh = vi >= 0 ? this.vehicles[vi] : null;
+    const vx = veh ? Math.cos(veh.yaw) * veh.v : 0, vz = veh ? -Math.sin(veh.yaw) * veh.v : 0;
+    const closing = (pre.x - vx) * nx + (pre.z - vz) * nz;
+    // o motorista desce para brigar? (sorteado uma vez por carro, já no primeiro toque)
+    let rage: RageCar['mode'] | null = null;
+    if (veh && veh.type === 'car' && !veh.rolled && closing > 0.5) {
+      veh.rolled = true;
+      const r = Math.random();
+      rage = r < RAGE_BAT ? 'bat' : r < RAGE_BAT + RAGE_FIGHT ? 'fight' : null;
+    }
+    // só um toque: segue no trânsito (a não ser que o motorista vá descer: aí o carro para ali)
+    if (closing < WRECK_SPEED && !rage) return Math.max(0, closing);
+    if (pi >= 0 && this.parked[pi].busy) return closing; // alguém entrando nele: fica onde está
+
+    let model: VehModel, slot: number, type: VehType, rider: Veh['rider'] = null;
+    if (veh) {
+      ({ model, slot, type, rider } = veh);
+      this.vehicles.splice(vi, 1);
+      for (const [n, r] of this.reserved) if (r.id === veh.id) this.reserved.delete(n);
+    } else {
+      const c = this.parked[pi];
+      ({ model, slot, type } = c);
+      this.unpark(pi, false);
+      this.emptied.set(c.spot.id, c.spot);
+    }
+    const md = this.size.get(model)!, mw = MASS[model];
+    // choque em 1D ao longo da normal, com restituição e
+    const e = closing < WRECK_SPEED ? 0 : 0.2, M = mp + mw;
+    const d1 = (-(1 + e) * mw * closing) / M, d2 = ((1 + e) * mp * closing) / M;
+    player.setLinvel({ x: pre.x + nx * d1, y: pre.y, z: pre.z + nz * d1 }, true);
+    // giro: impulso aplicado no ponto de contato, fora do centro do veículo
+    const J = mw * d2;
+    const cx = pp.x + nx * Math.min(nl, 2.2) - bp.x, cz = pp.z + nz * Math.min(nl, 2.2) - bp.z;
+    const Iyy = (mw * (md.len * md.len + md.wid * md.wid)) / 12;
+    const wy = Math.max(-4, Math.min(4, ((cz * nx - cx * nz) * J) / Iyy));
+    const twoWheels = type === 'moto' || type === 'bike';
+    body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    body.setLinearDamping(0.15);
+    body.setAngularDamping(0.6);
+    // toque leve com o motorista descendo: o carro freia ali mesmo
+    const keep = closing < WRECK_SPEED ? 0.15 : 1;
+    body.setLinvel({ x: vx * keep + nx * d2, y: Math.min(3, closing * (twoWheels ? 0.12 : 0.04)), z: vz * keep + nz * d2 }, true);
+    // moto e bicicleta tombam para o lado da batida
+    body.setAngvel({ x: twoWheels ? -nz * 2 : 0, y: wy, z: twoWheels ? nx * 2 : 0 }, true);
+    const w: Wreck = { model, slot, type, body, rider, len: md.len, x: bp.x, z: bp.z, age: 0, door: 0, doorTo: 0, gone: false };
+    this.wrecks.push(w);
+    if (rage) this.onRage?.(this.rageCar(w, rage));
+    return closing;
+  }
+
+  private rageCar(w: Wreck, mode: RageCar['mode']): RageCar {
+    const md = this.size.get(w.model)!, door = this.herds.get(w.model)?.meta.door ?? [-0.2, 0.8];
+    return {
+      mode,
+      ready: () => {
+        const v = w.body.linvel(), a = w.body.angvel();
+        return w.age > 1 && Math.hypot(v.x, v.y, v.z) < 0.6 && Math.hypot(a.x, a.y, a.z) < 0.5;
+      },
+      exit: () => {
+        w.doorTo = 1;
+        // porta do motorista: lado esquerdo (-Z local), na altura do banco
+        const t = w.body.translation(), r = w.body.rotation();
+        const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+        const p = new THREE.Vector3((door[0] + door[1]) / 2 - 0.1, 0, -(md.wid / 2 + 0.65)).applyQuaternion(q);
+        const out = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+        return { x: t.x + p.x, z: t.z + p.z, yaw: Math.atan2(-out.z, out.x) };
+      },
+      gone: () => w.gone,
+    };
+  }
+
+  /** Destroços: desenhados pela física; somem longe do jogador. */
+  private updateWrecks(dt: number, p: Player) {
+    for (let i = this.wrecks.length - 1; i >= 0; i--) {
+      const w = this.wrecks[i];
+      w.age += dt;
+      const t = w.body.translation(), r = w.body.rotation();
+      w.x = t.x; w.z = t.z;
+      const d = Math.hypot(t.x - p.x, t.z - p.z);
+      if (d > 250 || (w.age > 40 && d > 80) || t.y < this.H(t.x, t.z) - 20) {
+        (this.herds.get(w.model) ?? this.fleets.get(w.model as ModelName)!).hide(w.slot);
+        this.free.get(w.model)!.push(w.slot);
+        if (w.rider) {
+          const rr = this.riders.get(w.rider.model)!;
+          rr.herd.hide(w.rider.slot);
+          rr.free.push(w.rider.slot);
+        }
+        w.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+        w.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        w.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        w.body.setTranslation({ x: 0, y: -500 - w.slot, z: 0 }, true);
+        w.gone = true;
+        this.wrecks.splice(i, 1);
+        continue;
+      }
+      this.m4.compose(this.pos.set(t.x, t.y, t.z), this.q.set(r.x, r.y, r.z, r.w), this.one);
+      if (w.model === 'truck' || w.model === 'bus') this.fleets.get(w.model)!.set(w.slot, this.m4, 0);
+      else {
+        w.door += Math.sign(w.doorTo - w.door) * Math.min(Math.abs(w.doorTo - w.door), dt * 2.5);
+        this.herds.get(w.model)!.set(w.slot, this.m4, 0, 0, w.door * 1.1);
+      }
+      if (w.rider) {
+        const herd = this.riders.get(w.rider.model)!.herd, c = herd.meta.clips![w.type === 'moto' ? 'moto' : 'pedal'];
+        herd.set(w.rider.slot, this.m4, c.start, c.start, 0);
+      }
+    }
+  }
+
   private setTurnSpeed(v: Veh) {
     if (v.next < 0) { v.vturn = 0; return; }
     const E = this.edges[v.e], N = this.edges[v.next];
@@ -498,6 +668,7 @@ export class Traffic {
       if (v.nudge <= 0) {
         for (const o of list) if (o !== v) check(o.x, o.z, this.size.get(o.model)!.len, o.type === 'bike' || o.type === 'moto' || v.type === 'bike' || v.type === 'moto' ? 1.1 : 1.7);
         for (const o of peds) check(o.x, o.z, 0.5, 1.2);
+        for (const o of this.wrecks) check(o.x, o.z, o.len, 1.9); // destroço na pista: para atrás dele
       } else v.nudge -= dt;
       const before = gap;
       check(p.x, p.z, 4.4, 2.0);
@@ -585,6 +756,7 @@ export class Traffic {
       body.setNextKinematicTranslation({ x: v.x, y, z: v.z });
       body.setNextKinematicRotation(this.q);
     }
+    this.updateWrecks(dt, p);
     for (const f of this.fleets.values()) f.commit();
     for (const h of this.herds.values()) h.commit(view);
     for (const r of this.riders.values()) r.herd.commit(view);

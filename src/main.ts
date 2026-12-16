@@ -12,12 +12,14 @@ import { RoadGraph } from './roadGraph';
 import { Navigator } from './navigation';
 import { BigMap } from './bigMap';
 import { Census } from './census';
-import { Traffic, Pedestrians } from './traffic';
+import { Traffic, Pedestrians, type Parked } from './traffic';
 import { CAR_MODELS, ModelKit, View } from './crowd';
 import { Radio } from './radio';
-import { Sfx, type CarState } from './sfx';
+import { Sfx, type CarState, type ImpactKind } from './sfx';
 import { setupTouch } from './touch';
 import { installCustomToneMapping } from './tonemap';
+import { RoadRage } from './roadRage';
+import { OnFoot, ENTER_RANGE } from './onFoot';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = (msg: string) => ($('loading-msg').textContent = msg);
@@ -109,7 +111,9 @@ async function main() {
   const touch = setupTouch(); // controles na tela em celular/tablet
   // modelo sorteado a cada partida (?carro=sedan|hatch|suv|pickup escolhe um)
   const wanted = CAR_MODELS.find((m) => m === new URLSearchParams(location.search).get('carro'));
-  const car = new Car(physics, scene, world.spawn.pos, world.spawn.yaw, kit, wanted);
+  /** carro que o jogador está usando; `cars` = todos os que ele já usou (os outros ficam parados onde ficaram) */
+  let car = new Car(physics, scene, world.spawn.pos, world.spawn.yaw, kit, wanted);
+  const cars: Car[] = [car];
   // trânsito e pedestres com densidade pelo IBGE
   const census = new Census(map);
   const traffic = new Traffic(map, scene, physics, world.heightAt, census, kit);
@@ -117,7 +121,7 @@ async function main() {
   peds.traffic = traffic;
   const view3d = new View();
   if (import.meta.env.DEV) {
-    (window as unknown as Record<string, unknown>).__city = { car, traffic, peds, scene, camera, renderer, get sfx() { return sfx; } };
+    (window as unknown as Record<string, unknown>).__city = { car, get foot() { return foot; }, traffic, peds, get rage() { return rage; }, scene, camera, renderer, physics, RAPIER, get sfx() { return sfx; } };
     // atalho de depuração: __tp(x, z, yaw) teleporta o carro
     (window as unknown as Record<string, unknown>).__tp = (x: number, z: number, yaw = 0) => {
       car.body.setTranslation({ x, y: world.heightAt(x, z) + 1.2, z }, true);
@@ -126,7 +130,7 @@ async function main() {
       car.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     };
   }
-  input.on('KeyR', () => car.reset());
+  input.on('KeyR', () => { if (foot.mode === 'car') car.reset(world.heightAt); });
   // rádio: liga na primeira tecla (o navegador exige interação para tocar áudio)
   const radio = new Radio();
   const unlockAudio = () => { radio.unlock(); sfx.unlock(); };
@@ -134,14 +138,100 @@ async function main() {
   addEventListener('pointerdown', unlockAudio, { once: true });
   // efeitos sonoros (motor, pneus, batidas, buzina, trânsito, gritos)
   const sfx = new Sfx();
-  addEventListener('keydown', (e) => { if (e.code === 'KeyH' && !e.repeat) sfx.hornOn(true); });
+  // briga de trânsito: o motorista do carro batido pode descer para tirar satisfação (30% no soco, 10% com taco)
+  const rage = new RoadRage(scene, kit, world.heightAt, car, sfx);
+  traffic.onRage = (c) => rage.start(c);
+  // a pé (tecla F): sai do carro e controla o personagem; F de novo perto da porta do motorista entra
+  const foot = new OnFoot(scene, kit, physics, world.heightAt, car, world.ground);
+  rage.foot = foot;
+  /** o carro sem ninguém: freio de mão puxado */
+  const PARKED = { forward: false, back: false, left: false, right: false, handbrake: true } as Input;
+  /**
+   * F a pé: entra no carro com a porta do motorista mais perto (até ENTER_RANGE): um dos seus ou qualquer
+   * estacionado. O estacionado sai da vaga e vira um carro de verdade (física, mesma cor e lugar).
+   */
+  foot.pick = (x, z) => {
+    let best: { d: number; car?: Car; parked?: Parked } | null = null;
+    for (const c of cars) {
+      const s = foot.doorSpot(c), d = Math.hypot(s.x - x, s.z - z);
+      if (d < ENTER_RANGE && (!best || d < best.d)) best = { d, car: c };
+    }
+    for (const p of traffic.parked) {
+      if (p.busy) continue;
+      const s = OnFoot.doorAt(p.m, p.seat, foot.enterSide), d = Math.hypot(s.x - x, s.z - z);
+      if (d < ENTER_RANGE && (!best || d < best.d)) best = { d, parked: p };
+    }
+    if (!best) return null;
+    let next = best.car;
+    if (best.parked) {
+      const p = best.parked;
+      if (!traffic.take(p)) return null;
+      next = new Car(physics, scene, new THREE.Vector3(p.x, p.y + 1, p.z), p.yaw, kit, p.model, p.color);
+      // corpo na altura certa (o modelo tem a origem no chão) e parado
+      next.body.setTranslation({ x: p.x, y: p.y - next.groundY + 0.02, z: p.z }, true);
+      next.sync();
+      cars.push(next);
+    }
+    car = next!;
+    rage.player = car;
+    return { car, stolen: !!best.parked };
+  };
+  // entrou num carro roubado: o alarme dispara por 5 s
+  foot.onEntered = (_c, stolen) => { if (stolen) sfx.alarm(5); };
+  input.on('KeyF', () => {
+    if (bigMap.open) return;
+    const msg = foot.toggle();
+    if (msg) toast(msg);
+    if (foot.mode === 'exit') sfx.hornOn(false);
+  });
+  addEventListener('keydown', (e) => { if (e.code === 'KeyH' && !e.repeat && foot.mode === 'car') sfx.hornOn(true); });
   addEventListener('keyup', (e) => { if (e.code === 'KeyH') sfx.hornOn(false); });
   addEventListener('blur', () => sfx.hornOn(false));
+  // ---------- batidas: eventos de contato da carroceria ----------
+  const events = new RAPIER.EventQueue(true);
+  const touched = new Set<number>();
+  let scrape = 0; // 0..1, carroceria raspando neste quadro
+  const kindOf = (h: number): ImpactKind => {
+    if (traffic.isVehicle(h)) return 'metal';
+    if (h === world.ground) return 'ground';
+    const t = physics.getCollider(h)?.shape.type;
+    if (t === RAPIER.ShapeType.Cylinder) return 'pole'; // postes, árvores, totens
+    return 'wall';
+  };
+  /** Um passo da física; devolve a batida mais forte do passo (m/s de choque) e o que foi acertado. */
+  const stepPhysics = () => {
+    const pre = car.body.linvel();
+    physics.step(events);
+    touched.clear();
+    const me = car.collider.handle;
+    events.drainContactForceEvents((e) => {
+      const a = e.collider1(), b = e.collider2();
+      if (a === me) touched.add(b);
+      else if (b === me) touched.add(a);
+    });
+    let best = 0, kind: ImpactKind = 'wall', rubbing = false;
+    for (const h of touched) {
+      const k = kindOf(h);
+      // veículo do trânsito: troca de impulso com ele (ele vira destroço); a força é a velocidade de aproximação
+      const closing = k === 'metal' ? traffic.impact(h, car.body, pre, Car.MASS) : 0;
+      const post = car.body.linvel();
+      const dv = k === 'ground' ? Math.abs(post.y - pre.y) : Math.max(closing, Math.hypot(post.x - pre.x, post.z - pre.z));
+      if (k !== 'ground') rubbing = true;
+      if (dv > best) { best = dv; kind = k; }
+    }
+    if (rubbing) {
+      const v = car.body.linvel();
+      scrape = Math.max(scrape, Math.min(1, Math.max(0, Math.hypot(v.x, v.z) - 1.5) / 12));
+    }
+    return { best, kind };
+  };
+
   const carState = (): CarState => {
     const lv = car.body.linvel(), sp = car.speed;
+    const driving = foot.mode === 'car';
     return {
-      speed: sp, throttle: input.forward || input.back ? 1 : 0, handbrake: input.handbrake,
-      brake: (input.back && sp > 0.5) || (input.forward && sp < -0.5),
+      engine: driving, scrape, speed: sp, throttle: driving && (input.forward || input.back) ? 1 : 0, handbrake: driving && input.handbrake,
+      brake: driving && ((input.back && sp > 0.5) || (input.forward && sp < -0.5)),
       vel: new THREE.Vector3(lv.x, lv.y, lv.z), fwd: car.forward(), pos: car.mesh.position.clone(),
     };
   };
@@ -153,7 +243,9 @@ async function main() {
 
   // ---------- GPS ----------
   const nav = new Navigator(new RoadGraph(map));
-  const carPt = () => ({ x: car.mesh.position.x, z: car.mesh.position.z });
+  /** onde o jogador está: o personagem quando a pé, senão o carro */
+  const walking = () => foot.mode === 'foot';
+  const carPt = () => (walking() ? { x: foot.x, z: foot.z } : { x: car.mesh.position.x, z: car.mesh.position.z });
   const beacon = new THREE.Mesh(
     new THREE.CylinderGeometry(1.6, 1.6, 80, 20, 1, true).translate(0, 40, 0),
     new THREE.MeshBasicMaterial({ color: '#c04dff', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide, fog: false }),
@@ -187,24 +279,19 @@ async function main() {
   let aerial = false; // tecla C: câmera aérea para ver o mapa
   input.on('KeyC', () => (aerial = !aerial));
 
-  // distância de visão (V alterna): menos distância = menos coisa desenhada = mais FPS
-  const VIEW = [
-    { name: 'curta', far: 300 },
-    { name: 'média', far: 450 },
-    { name: 'longa', far: 850 },
-  ];
-  let view = Math.max(0, Math.min(VIEW.length - 1, Number(localStorage.getItem('penapolis.view') ?? (touch ? 0 : 1))));
-  const applyView = () => {
-    const far = VIEW[view].far;
-    camera.far = far;
+  // distância de visão fixa: 300 m (casas, árvores e marcos até 230 m; além disso só ruas e chão, na névoa)
+  const VIEW_FAR = 300;
+  const HOUSES = 230;
+  {
+    camera.far = VIEW_FAR;
     camera.updateProjectionMatrix();
     const fog = scene.fog as THREE.Fog;
-    fog.near = far * 0.28;
-    fog.far = far * 0.96; // a névoa esconde o corte do far
-    sky.scale.setScalar(far * 1.1); // caixa do céu dentro do alcance da câmera
-    localStorage.setItem('penapolis.view', String(view));
-  };
-  applyView();
+    fog.near = VIEW_FAR * 0.28;
+    fog.far = VIEW_FAR * 0.96; // a névoa esconde o corte do far
+    sky.scale.setScalar(VIEW_FAR * 1.1); // caixa do céu dentro do alcance da câmera
+    world.culler.range = HOUSES;
+    localStorage.removeItem('penapolis.view'); // preferência antiga da tecla V
+  }
   // qualidade gráfica (G alterna): resolução e sombras pesam mais que tudo em GPU integrada
   const QUALITY = [
     { name: 'baixa', pr: 0.75, shadow: 0 },
@@ -243,19 +330,17 @@ async function main() {
     toast(`Gráficos: ${QUALITY[quality].name}`);
   });
 
-  input.on('KeyV', () => {
-    view = (view + 1) % VIEW.length;
-    applyView();
-    toast(`Distância de visão: ${VIEW[view].name} (${VIEW[view].far} m)`);
-  });
   function updateCamera(dt: number) {
-    car.forward(fwd);
-    const p = car.mesh.position;
-    const speedFactor = Math.min(1, Math.abs(car.speed) / 30);
-    const dist = aerial ? 40 : 8 + speedFactor * 2.5;
-    const height = aerial ? 55 : 3 + speedFactor * 0.6;
+    // a pé: câmera mais perto e mais baixa, atrás do personagem
+    const onFoot = walking();
+    if (onFoot) foot.forward(fwd);
+    else car.forward(fwd);
+    const p = onFoot ? new THREE.Vector3(foot.x, foot.y, foot.z) : car.mesh.position;
+    const speedFactor = onFoot ? 0 : Math.min(1, Math.abs(car.speed) / 30);
+    const dist = aerial ? 40 : onFoot ? 4.2 : 8 + speedFactor * 2.5;
+    const height = aerial ? 55 : onFoot ? 2.1 : 3 + speedFactor * 0.6;
     const desired = new THREE.Vector3().copy(p).addScaledVector(fwd, -dist).add(new THREE.Vector3(0, height, 0));
-    const look = new THREE.Vector3().copy(p).addScaledVector(fwd, 3).add(new THREE.Vector3(0, 1, 0));
+    const look = new THREE.Vector3().copy(p).addScaledVector(fwd, onFoot ? 1.5 : 3).add(new THREE.Vector3(0, onFoot ? 1.4 : 1, 0));
     if (!camInit) { camPos.copy(desired); camLook.copy(look); camInit = true; }
     camPos.lerp(desired, 1 - Math.exp(-dt * 5));
     camLook.lerp(look, 1 - Math.exp(-dt * 10));
@@ -291,24 +376,35 @@ async function main() {
     }
     {
       const cp = car.body.translation(); // (a malha só é sincronizada depois do primeiro passo)
-      const player = { x: cp.x, z: cp.z, fx: fwd.x, fz: fwd.z, speed: car.speed };
+      // a pé, a velocidade fica 0 para os pedestres: andar/correr não "atropela" ninguém
+      const player = walking() ? { x: foot.x, z: foot.z, fx: fwd.x, fz: fwd.z, speed: 0 } : { x: cp.x, z: cp.z, fx: fwd.x, fz: fwd.z, speed: car.speed };
       view3d.from(camera);
       peds.update(dt, player, view3d);
       traffic.update(dt, player, peds.list, view3d);
+      rage.update(dt, view3d);
+      foot.update(dt, input, view3d);
+      document.body.classList.toggle('onfoot', foot.mode !== 'car');
     }
     acc += dt;
+    scrape = 0;
+    let hit = 0, hitKind: ImpactKind = 'wall';
     while (acc >= STEP) {
-      car.update(STEP, input);
-      physics.step();
+      for (const c of cars) c.update(STEP, c === car && foot.mode === 'car' ? input : PARKED);
+      const h = stepPhysics();
+      if (h.best > hit) { hit = h.best; hitKind = h.kind; }
       acc -= STEP;
     }
-    car.sync();
+    for (const c of cars) { c.updateDoor(dt); c.sync(); }
     updateCamera(dt);
+    // som da batida: a partir de ~7 km/h de choque (pouso: só os duros)
+    if (hit > (hitKind === 'ground' ? 4 : 2)) sfx.impact(car.mesh.position.clone().addScaledVector(fwd, 1.5), Math.min(1, (hit - 1.5) / 14), hitKind);
     sfx.update(dt, camera, carState(), traffic, peds, false);
 
-    const p = car.mesh.position;
-    if (p.y < world.heightAt(p.x, p.z) - 20) car.reset();
+    const cpos = car.mesh.position;
+    if (cpos.y < world.heightAt(cpos.x, cpos.z) - 20) car.reset(world.heightAt);
+    const p = walking() ? new THREE.Vector3(foot.x, foot.y, foot.z) : cpos;
     world.places.update(dt, camera.position.x, camera.position.z);
+    world.culler.update(camera.position.x, camera.position.z);
     if (nav.update(dt, carPt()) === 'arrived') toast('Você chegou ao destino!');
     beacon.visible = !!nav.dest;
     if (nav.dest) beacon.position.set(nav.dest.x, world.heightAt(nav.dest.x, nav.dest.z), nav.dest.z);
@@ -318,7 +414,7 @@ async function main() {
     hudTimer -= dt;
     if (hudTimer <= 0) {
       hudTimer = 0.25;
-      speedEl.textContent = `${Math.round(Math.abs(car.speed) * 3.6)}`;
+      speedEl.textContent = `${Math.round(Math.abs(walking() ? foot.speed : car.speed) * 3.6)}`;
       const nowT = performance.now();
       if (nowT - fpsClock > 1000) { fpsEl.textContent = `${Math.round((frames * 1000) / (nowT - fpsClock))} FPS · ${renderer.info.render.calls} draws`; frames = 0; fpsClock = nowT; }
       streetEl.textContent = world.streetAt(p.x, p.z) || '—';
