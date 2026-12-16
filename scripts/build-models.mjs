@@ -9,6 +9,7 @@
 // Uso: node scripts/build-models.mjs   (antes: node scripts/fetch-models.mjs)
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { inflateSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptSimplifier } from 'meshoptimizer';
@@ -563,5 +564,8 @@ len.writeUInt32LE(js.length);
 const out = Buffer.concat([len, js, ...chunks]);
 await mkdir('public/models', { recursive: true });
 await writeFile('public/models/models.bin', out);
+// versão (hash do conteúdo) usada na URL do arquivo: um models.bin novo nunca vem do cache do navegador/servidor
+const version = createHash('sha256').update(out).digest('hex').slice(0, 12);
+await writeFile('src/modelsVersion.ts', `// Gerado por scripts/build-models.mjs: hash de public/models/models.bin (vai na URL para furar o cache).\nexport const MODELS_VERSION = '${version}';\n`);
 await writeFile('public/models/CREDITS.md', ['# Modelos 3D', '', 'Baixados do [Poly Pizza](https://poly.pizza) e convertidos por `scripts/build-models.mjs` (malhas simplificadas, animações reamostradas, cores trocadas, poses de pilotar e pedalar acrescentadas).', '', '| Modelo | Autor | Licença |', '|---|---|---|', ...Object.values(MODELS).map((m) => `| [${m.title}](https://poly.pizza/m/${m.id}) | ${m.author} | ${m.licence === 'CC-BY 3.0' ? '[CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/)' : m.licence} |`), ''].join('\n'));
 console.log(`public/models/models.bin: ${(out.length / 1024).toFixed(0)} KB`);

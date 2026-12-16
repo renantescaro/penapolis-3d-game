@@ -20,6 +20,7 @@ import { setupTouch } from './touch';
 import { installCustomToneMapping } from './tonemap';
 import { RoadRage } from './roadRage';
 import { OnFoot, ENTER_RANGE } from './onFoot';
+import { MODELS_VERSION } from './modelsVersion';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = (msg: string) => ($('loading-msg').textContent = msg);
@@ -100,7 +101,7 @@ async function main() {
 
   // ---------- mundo e física ----------
   status('Carregando texturas...');
-  const [textures, kit] = await Promise.all([loadTextures(renderer), ModelKit.load(`${import.meta.env.BASE_URL}models/models.bin`)]);
+  const [textures, kit] = await Promise.all([loadTextures(renderer), ModelKit.load(`${import.meta.env.BASE_URL}models/models.bin?v=${MODELS_VERSION}`)]);
 
   status('Construindo a cidade...');
   await new Promise((r) => setTimeout(r, 0)); // deixa a mensagem aparecer
