@@ -21,6 +21,30 @@ canvas { display: block; }
   background: #0007; padding: 6px 14px; border-radius: 6px;
 }
 #speedo { position: absolute; right: 28px; bottom: 22px; text-align: right; }
+/* turbo instalado no carro atual */
+#turbo { display: none; font-size: 13px; font-weight: 800; letter-spacing: 1px; background: #e8541e; padding: 2px 8px; border-radius: 4px; margin-right: 8px; vertical-align: middle; }
+#turbo.on { display: inline-block; }
+/* oficina: tela escurece ("entrou") e mostra o menu */
+#garage { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: #05080dd9; color: #fff; opacity: 0; pointer-events: none; transition: opacity 0.4s; }
+#garage.show { opacity: 1; pointer-events: auto; }
+#garage .card { width: min(440px, 92vw); background: #18212c; border: 1px solid #ffffff22; border-radius: 12px; padding: 20px 22px; box-shadow: 0 8px 40px #000a; }
+#garage .card > small { text-transform: uppercase; letter-spacing: 1px; opacity: 0.6; font-size: 11px; }
+#garage h2 { margin: 2px 0 10px; font-size: 22px; }
+#garage p { margin: 8px 0; }
+#garage .item { display: flex; gap: 12px; align-items: center; justify-content: space-between; background: #ffffff0d; border-radius: 8px; padding: 12px; }
+#garage .item span { display: block; font-size: 13px; opacity: 0.75; margin-top: 2px; }
+#garage button { font: inherit; font-weight: 700; border: 0; border-radius: 8px; padding: 10px 14px; cursor: pointer; color: #fff; }
+#garage-buy { background: #e8541e; white-space: nowrap; }
+#garage-buy.short { background: #6b4a3a; }
+#garage-buy:disabled { background: #555c66; cursor: default; }
+#garage-msg { min-height: 1.3em; color: #ffd84a; font-size: 14px; }
+#garage-exit { width: 100%; background: #2a4f8a; }
+/* pontos (ciclistas e motoqueiros acertados) */
+#score { position: absolute; left: 50%; top: calc(12px + env(safe-area-inset-top)); transform: translateX(-50%); background: #0007; padding: 4px 14px; border-radius: 8px; font-weight: 800; }
+#score-n { font-size: 28px; font-variant-numeric: tabular-nums; }
+#score small { font-size: 13px; opacity: 0.8; margin-left: 6px; font-weight: 600; }
+#score.pop { animation: score-pop 0.5s ease-out; }
+@keyframes score-pop { 0% { transform: translateX(-50%) scale(1.6); color: #ffd84a; } 100% { transform: translateX(-50%) scale(1); } }
 #speed { font-size: 56px; font-weight: 800; font-variant-numeric: tabular-nums; }
 #speedo small { font-size: 18px; opacity: 0.8; margin-left: 4px; }
 #help {

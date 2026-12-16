@@ -281,7 +281,7 @@ function school(p: Place, f: ReturnType<typeof frame>) {
 }
 
 export class Places {
-  private readonly list: Place[];
+  readonly list: Place[];
   private readonly grid = new Map<string, number[]>();
   private readonly slots: { mesh: THREE.Mesh; back: THREE.Mesh; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; id: number }[] = [];
   private readonly assigned = new Map<number, number>(); // id do lugar -> slot

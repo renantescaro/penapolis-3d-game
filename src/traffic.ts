@@ -110,6 +110,8 @@ export class Traffic {
   readonly wrecks: Wreck[] = [];
   /** chamado quando o motorista de um carro batido resolve descer para brigar */
   onRage: ((c: RageCar) => void) | null = null;
+  /** o jogador acertou um ciclista ou motoqueiro (uma vez por veículo) */
+  onScore: ((type: 'bike' | 'moto') => void) | null = null;
   /** handle do colisor -> chave `modelo:slot` do corpo */
   private byCollider = new Map<number, string>();
   private reserved = new Map<number, { id: number; t: number }>();
@@ -515,6 +517,11 @@ export class Traffic {
     const veh = vi >= 0 ? this.vehicles[vi] : null;
     const vx = veh ? Math.cos(veh.yaw) * veh.v : 0, vz = veh ? -Math.sin(veh.yaw) * veh.v : 0;
     const closing = (pre.x - vx) * nx + (pre.z - vz) * nz;
+    // trombou num ciclista ou motoqueiro: 1 ponto (só no primeiro toque em cada um)
+    if (veh && (veh.type === 'bike' || veh.type === 'moto') && !veh.rolled && closing > 0.5) {
+      veh.rolled = true;
+      this.onScore?.(veh.type);
+    }
     // o motorista desce para brigar? (sorteado uma vez por carro, já no primeiro toque)
     let rage: RageCar['mode'] | null = null;
     if (veh && veh.type === 'car' && !veh.rolled && closing > 0.5) {

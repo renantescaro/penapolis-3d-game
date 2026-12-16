@@ -20,7 +20,8 @@
       <canvas id="minimap" width="220" height="220"></canvas>
       <div id="nav"></div>
       <div id="street">—</div>
-      <div id="speedo"><span id="speed">0</span><small>km/h</small></div>
+      <div id="score"><span id="score-n">0</span><small>pontos</small></div>
+      <div id="speedo"><span id="turbo">TURBO</span><span id="speed">0</span><small>km/h</small></div>
       <div id="help">
         <span class="drive">
           <b>W/↑</b> acelerar · <b>S/↓</b> freio/ré<br />
@@ -33,7 +34,7 @@
           <b>F</b> entrar no carro (o seu ou um estacionado)<br />
         </span>
         <b>C</b> câmera aérea · <b>M</b> mapa / GPS<br />
-        <b>Q/E</b> rádio · <b>H</b> buzina · <b>G</b> gráficos
+        <b>Q/E</b> rádio · <b>H</b> buzina
       </div>
       <div id="radio"></div>
       <div id="fps"></div>
@@ -60,7 +61,19 @@
         <button data-key="KeyH" class="drive">BUZINA</button>
         <button data-key="KeyC">CÂMERA</button>
         <button data-key="KeyR" class="drive">DESVIRAR</button>
-        <button data-key="KeyG">GRÁFICOS</button>
+      </div>
+    </div>
+    <div id="garage">
+      <div class="card">
+        <small>Oficina mecânica</small>
+        <h2 id="garage-name"></h2>
+        <p>Seus pontos: <b id="garage-pts">0</b></p>
+        <div class="item">
+          <div><b>Turbo</b><span>Velocidade máxima de 120 para 200 km/h, neste carro</span></div>
+          <button id="garage-buy"></button>
+        </div>
+        <p id="garage-msg"></p>
+        <button id="garage-exit">Sair da oficina</button>
       </div>
     </div>
     <div id="bigmap">

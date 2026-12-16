@@ -13,6 +13,9 @@ interface Wheel { x: number; z: number; front: boolean }
 
 const MAX_SPEED = 33; // m/s (~120 km/h)
 const ENGINE = 3800; // N por roda traseira
+/** com turbo (comprado na oficina): até ~200 km/h e mais força */
+const TURBO_SPEED = 55.6; // 200 km/h
+const TURBO_ENGINE = 6200;
 const REVERSE = 2200;
 const BRAKE = 28;
 const HANDBRAKE = 60;
@@ -142,6 +145,9 @@ export class Car {
   }
 
   /** Velocidade para a frente em m/s. */
+  /** turbo instalado na oficina (vale para este carro) */
+  turbo = false;
+
   get speed() {
     return this.vehicle.currentVehicleSpeed();
   }
@@ -160,7 +166,7 @@ export class Car {
     let brake = 0;
     if (throttle) {
       if (v < -0.5) brake = BRAKE;
-      else engine = ENGINE * Math.max(0, 1 - v / MAX_SPEED);
+      else engine = this.turbo ? TURBO_ENGINE * Math.max(0, 1 - v / TURBO_SPEED) : ENGINE * Math.max(0, 1 - v / MAX_SPEED);
     } else if (back) {
       if (v > 0.5) brake = BRAKE;
       else engine = -REVERSE * Math.max(0, 1 + v / 12);

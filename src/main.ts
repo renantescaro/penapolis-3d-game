@@ -21,6 +21,7 @@ import { installCustomToneMapping } from './tonemap';
 import { RoadRage } from './roadRage';
 import { OnFoot, ENTER_RANGE } from './onFoot';
 import { MODELS_VERSION } from './modelsVersion';
+import { Garages } from './garage';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = (msg: string) => ($('loading-msg').textContent = msg);
@@ -122,7 +123,7 @@ async function main() {
   peds.traffic = traffic;
   const view3d = new View();
   if (import.meta.env.DEV) {
-    (window as unknown as Record<string, unknown>).__city = { car, get foot() { return foot; }, traffic, peds, get rage() { return rage; }, scene, camera, renderer, physics, RAPIER, get sfx() { return sfx; } };
+    (window as unknown as Record<string, unknown>).__city = { get car() { return car; }, get foot() { return foot; }, get garages() { return garages; }, traffic, peds, get rage() { return rage; }, scene, camera, renderer, physics, RAPIER, get sfx() { return sfx; } };
     // atalho de depuração: __tp(x, z, yaw) teleporta o carro
     (window as unknown as Record<string, unknown>).__tp = (x: number, z: number, yaw = 0) => {
       car.body.setTranslation({ x, y: world.heightAt(x, z) + 1.2, z }, true);
@@ -142,6 +143,24 @@ async function main() {
   // briga de trânsito: o motorista do carro batido pode descer para tirar satisfação (30% no soco, 10% com taco)
   const rage = new RoadRage(scene, kit, world.heightAt, car, sfx);
   traffic.onRage = (c) => rage.start(c);
+  // pontos: +1 por ciclista ou motoqueiro atropelado
+  let score = 0;
+  const scoreEl = document.getElementById('score-n')!;
+  traffic.onScore = (type) => {
+    score++;
+    scoreEl.textContent = String(score);
+    scoreEl.parentElement!.classList.remove('pop');
+    void scoreEl.parentElement!.offsetWidth; // reinicia a animação
+    scoreEl.parentElement!.classList.add('pop');
+    toast(type === 'moto' ? '+1 ponto: motoqueiro!' : '+1 ponto: ciclista!');
+  };
+  // oficinas: parar na vaga azul em frente à porta abre o menu (turbo por pontos)
+  const garages = new Garages(scene, world.places.list, world.heightAt, () => car);
+  garages.points = () => score;
+  garages.spend = (n) => { score -= n; scoreEl.textContent = String(score); };
+  const turboEl = document.getElementById('turbo')!;
+  const showTurbo = () => turboEl.classList.toggle('on', car.turbo);
+  garages.onTurbo = showTurbo;
   // a pé (tecla F): sai do carro e controla o personagem; F de novo perto da porta do motorista entra
   const foot = new OnFoot(scene, kit, physics, world.heightAt, car, world.ground);
   rage.foot = foot;
@@ -293,43 +312,13 @@ async function main() {
     world.culler.range = HOUSES;
     localStorage.removeItem('penapolis.view'); // preferência antiga da tecla V
   }
-  // qualidade gráfica (G alterna): resolução e sombras pesam mais que tudo em GPU integrada
-  const QUALITY = [
-    { name: 'baixa', pr: 0.75, shadow: 0 },
-    { name: 'média', pr: 1, shadow: 1024 },
-    { name: 'alta', pr: Math.min(devicePixelRatio, 1.5), shadow: 2048 },
-  ];
-  const gpuName = (() => {
-    const gl = renderer.getContext();
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
-  })();
-  const integrated = /intel|uhd|iris|mali|adreno|powervr|apple|swiftshader|llvmpipe/i.test(gpuName);
-  let quality = Number(localStorage.getItem('penapolis.quality') ?? (touch ? 0 : integrated ? 1 : 2));
-  quality = Math.max(0, Math.min(QUALITY.length - 1, quality));
-  const applyQuality = () => {
-    const q = QUALITY[quality];
-    renderer.setPixelRatio(q.pr);
-    renderer.setSize(innerWidth, innerHeight);
-    const shadows = q.shadow > 0;
-    if (renderer.shadowMap.enabled !== shadows) {
-      renderer.shadowMap.enabled = shadows;
-      scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
-    }
-    sun.castShadow = shadows;
-    if (shadows && sun.shadow.mapSize.x !== q.shadow) {
-      sun.shadow.mapSize.set(q.shadow, q.shadow);
-      sun.shadow.map?.dispose();
-      (sun.shadow as { map: THREE.WebGLRenderTarget | null }).map = null;
-    }
-    localStorage.setItem('penapolis.quality', String(quality));
-  };
-  applyQuality();
-  input.on('KeyG', () => {
-    quality = (quality + 1) % QUALITY.length;
-    applyQuality();
-    toast(`Gráficos: ${QUALITY[quality].name}`);
-  });
+  // gráficos fixos na qualidade média: resolução 1x e sombras de 1024
+  renderer.setPixelRatio(1);
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.shadowMap.enabled = true;
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  localStorage.removeItem('penapolis.quality'); // preferência antiga da tecla G
 
   function updateCamera(dt: number) {
     // a pé: câmera mais perto e mais baixa, atrás do personagem
@@ -384,13 +373,15 @@ async function main() {
       traffic.update(dt, player, peds.list, view3d);
       rage.update(dt, view3d);
       foot.update(dt, input, view3d);
+      garages.update(foot.mode === 'car');
+      showTurbo();
       document.body.classList.toggle('onfoot', foot.mode !== 'car');
     }
     acc += dt;
     scrape = 0;
     let hit = 0, hitKind: ImpactKind = 'wall';
     while (acc >= STEP) {
-      for (const c of cars) c.update(STEP, c === car && foot.mode === 'car' ? input : PARKED);
+      for (const c of cars) c.update(STEP, c === car && foot.mode === 'car' && !garages.isOpen ? input : PARKED);
       const h = stepPhysics();
       if (h.best > hit) { hit = h.best; hitKind = h.kind; }
       acc -= STEP;
