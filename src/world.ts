@@ -141,6 +141,10 @@ const ROAD_COLOR: Record<string, string> = {
 const AREA_COLOR: Record<string, string> = {
   park: '#6f9a4a', grass: '#7fa457', water: '#3f6f8f', forest: '#4f7a3a', pitch: '#5f9a48', scrub: '#869a55', farm: '#a3a064',
 };
+/** ordem de pintura do asfalto: maior por cima nos cruzamentos */
+const ROAD_RANK: Record<string, number> = {
+  footway: 0, path: 0, pedestrian: 0, steps: 0, track: 1, service: 2, residential: 3, living_street: 3, unclassified: 3, tertiary: 4, secondary: 5, primary: 6,
+};
 const SIDEWALK_TYPES = new Set(['primary', 'secondary', 'tertiary', 'residential', 'living_street', 'unclassified']);
 const SIDEWALK = 2.2;
 
@@ -287,6 +291,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
 
   // ---------- ruas, calçadas, meio-fio, faixas, córregos ----------
   const sidewalkC = new Chunked();
+  const curbC = new Chunked();
   const roadC = new Chunked();
   const markC = new Chunked();
   const waterC = new Chunked();
@@ -332,7 +337,10 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
     if (cur.length >= 4) runs.push(cur);
     return runs;
   };
-  for (const r of map.roads) {
+  // as faixas de uma camada são pintadas em ordem (sem disputar profundidade entre si):
+  // nas esquinas, a rua mais importante fica por cima e o cruzamento não pisca
+  const roadsByRank = [...map.roads].sort((a, b) => (ROAD_RANK[a.t] ?? 3) - (ROAD_RANK[b.t] ?? 3));
+  for (const r of roadsByRank) {
     const col = C(ROAD_COLOR[r.t] ?? '#55565a');
     if (r.t === 'cycleway') {
       // ciclovia: faixa vermelha pintada um pouco acima do asfalto (quando corre junto da rua não pisca com ele)
@@ -347,7 +355,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
     if (SIDEWALK_TYPES.has(r.t)) {
       // só as faixas laterais (o meio fica embaixo da rua); meio-fio e calçada lado a lado, sem sobrepor
       ribbon(sidewalkC, r.p, r.w / 2 + SIDEWALK, 0.05, swColor, true, r.w / 2 + 0.25);
-      ribbon(sidewalkC, r.p, r.w / 2 + 0.25, 0.06, curbColor, true, r.w / 2 - 0.15);
+      ribbon(curbC, r.p, r.w / 2 + 0.25, 0.06, curbColor, true, r.w / 2 - 0.15);
     }
     ribbon(roadC, r.p, r.w / 2, 0.08, col, true);
     if (r.w >= 7 && r.t !== 'track') dashes(markC, r.p, 0.11, r.oneway ? white : yellow);
@@ -358,8 +366,11 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const slab = { ...tex.slab, map: tex.slab.map.clone() };
   addFlat(scene, canalC, 0, slab, undefined, false);
   addFlat(scene, waterC, 2, undefined, undefined, false);
-  addFlat(scene, sidewalkC, 3, tex.sidewalk, tex.sidewalkNormal, true);
-  addFlat(scene, roadC, 5, tex.asphalt, tex.asphaltNormal);
+  // calçada, meio-fio e asfalto não gravam profundidade: cada camada pinta por cima da anterior
+  // (só o chão e o que está na frente escondem), então faixas sobrepostas não piscam
+  addFlat(scene, sidewalkC, 3, tex.sidewalk, tex.sidewalkNormal, true, false);
+  addFlat(scene, curbC, 4, tex.sidewalk, tex.sidewalkNormal, true, false);
+  addFlat(scene, roadC, 5, tex.asphalt, tex.asphaltNormal, false, false);
   addFlat(scene, markC, 6);
   // daqui em diante (postes, prédios, placas, marcos, árvores) tudo vai para o corte por distância
   const firstNear = scene.children.length;
@@ -611,8 +622,8 @@ function streetLights(map: MapData, scene: THREE.Scene, physics: RAPIER.World) {
 }
 
 /** Camada plana (chão de praça, calçada, rua...). A uv da malha está em metros; a textura entra como detalhe. */
-function addFlat(scene: THREE.Scene, c: Chunked, layer: number, detail?: DetailTex, normal?: THREE.Texture, cut = false) {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer });
+function addFlat(scene: THREE.Scene, c: Chunked, layer: number, detail?: DetailTex, normal?: THREE.Texture, cut = false, depthWrite = true) {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite, polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer });
   if (detail) {
     mat.map = detail.map;
     detail.map.repeat.setScalar(1 / detail.meters);
