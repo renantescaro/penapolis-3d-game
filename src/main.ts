@@ -135,9 +135,10 @@ async function main() {
   input.on('KeyR', () => { if (foot.mode === 'car') car.reset(world.heightAt); });
   // rádio: liga na primeira tecla (o navegador exige interação para tocar áudio)
   const radio = new Radio();
+  // no celular só pointerup/touchend/click liberam o áudio (pointerdown de toque não vale),
+  // então tenta a cada gesto até o áudio estar tocando de fato
   const unlockAudio = () => { radio.unlock(); sfx.unlock(); };
-  addEventListener('keydown', unlockAudio, { once: true });
-  addEventListener('pointerdown', unlockAudio, { once: true });
+  for (const ev of ['keydown', 'pointerdown', 'pointerup', 'touchend', 'click']) addEventListener(ev, unlockAudio, { capture: true, passive: true });
   // efeitos sonoros (motor, pneus, batidas, buzina, trânsito, gritos)
   const sfx = new Sfx();
   // briga de trânsito: o motorista do carro batido pode descer para tirar satisfação (30% no soco, 10% com taco)

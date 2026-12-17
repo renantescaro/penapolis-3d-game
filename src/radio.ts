@@ -36,8 +36,14 @@ export class Radio {
 
   /** O navegador só deixa tocar áudio depois de uma interação: chamado na primeira tecla. */
   unlock() {
-    if (this.ctx) return;
+    if (this.ctx) {
+      // retoma o que o navegador bloqueou (no celular o primeiro toque não vale como interação)
+      if (this.ctx.state !== 'running') void this.ctx.resume();
+      if (this.index >= 0 && this.audio.paused && this.audio.src && !this.audio.error) this.audio.play().catch(() => {});
+      return;
+    }
     this.ctx = new AudioContext();
+    if (this.ctx.state !== 'running') void this.ctx.resume();
     if (this.index >= 0) this.tune(this.index);
   }
 

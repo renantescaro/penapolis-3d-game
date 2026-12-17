@@ -31,8 +31,14 @@ export class Sfx {
 
   /** Cria o contexto de áudio (só depois de uma interação do usuário). */
   unlock() {
-    if (this.ctx) return;
+    if (this.ctx) {
+      // no celular o primeiro toque (pointerdown) não conta como interação: o contexto nasce
+      // suspenso e só pode ser retomado num gesto válido (pointerup/touchend/click)
+      if (this.ctx.state !== 'running') void this.ctx.resume();
+      return;
+    }
     const ctx = (this.ctx = new AudioContext());
+    if (ctx.state !== 'running') void ctx.resume();
     this.master = ctx.createGain();
     this.master.gain.value = this.volume;
     this.master.connect(ctx.destination);
