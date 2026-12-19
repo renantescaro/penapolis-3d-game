@@ -17,6 +17,24 @@ const CELL = 20;
 const key = (ix: number, iz: number) => ix * 100003 + iz;
 const STEP = 2; // m entre seções do canal
 
+/**
+ * Seção transversal do canal (metade esquerda, de fora para o eixo): [afastamento do eixo, profundidade].
+ * Canal revestido (d >= 2, como o Maria Chica): talude de grama até a mureta de concreto, que sobe um pouco
+ * acima da grama, e daí parede reta até o fundo. Canal de terra: trapézio simples.
+ */
+export const WALL = { w: 0.25, top: 0.5, foot: 0.75 }; // espessura da mureta, profundidade do topo e do pé
+export function canalSection(c: { d: number; b: number; tw: number }): [number, number][] {
+  if (c.d < 2) return [[c.tw, 0], [c.b, c.d]];
+  return [[c.tw, 0], [c.b + WALL.w, WALL.foot], [c.b + WALL.w, WALL.top], [c.b, WALL.top], [c.b, c.d]];
+}
+/** Profundidade a `dist` m do eixo (para a física), seguindo canalSection. */
+export function canalDepth(c: { d: number; b: number; tw: number }, dist: number) {
+  if (dist <= c.b) return c.d;
+  if (c.d < 2) return (c.d * (c.tw - dist)) / (c.tw - c.b);
+  if (dist <= c.b + WALL.w) return WALL.top;
+  return (WALL.foot * (c.tw - dist)) / (c.tw - c.b - WALL.w);
+}
+
 function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
   const vx = bx - ax, vz = bz - az;
   const t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz || 1)));
@@ -136,7 +154,7 @@ export class Channels {
       const tc = Math.max(0, Math.min(1, t));
       const d = Math.hypot(s.ax + vx * tc - x, s.az + vz * tc - z);
       if (d >= s.tw) continue;
-      const c = d <= s.b ? s.d : (s.d * (s.tw - d)) / (s.tw - s.b);
+      const c = canalDepth(s, d);
       if (c > best) best = c;
     }
     if (best > 0 && this.nearRoad(x, z)) return 0; // rua passa por cima

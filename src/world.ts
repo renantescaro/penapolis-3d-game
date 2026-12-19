@@ -4,7 +4,7 @@ import type { MapData, Place, Road } from './mapTypes';
 import { useDetailMap, type DetailTex, type Textures } from './textures';
 import { Terrain } from './terrain';
 import { Places } from './places';
-import { Channels, useHoleMask, type HoleMask, type Piece } from './channels';
+import { Channels, canalSection, useHoleMask, type HoleMask, type Piece } from './channels';
 import { Praca } from './praca';
 import { landmarkDecor, landmarkStyles, hipRoofTris } from './landmarks';
 import { NoveJulho } from './noveJulho';
@@ -16,6 +16,9 @@ import { Esquina } from './esquina';
 import { Terminal } from './terminal';
 import { Prefeitura } from './prefeitura';
 import { Clube, GeneralCar, Penasoft, Saikoo } from './lojas';
+import { PoupeJa } from './poupeja';
+import { CasaGrade } from './casaGrade';
+import { BigMart } from './bigmart';
 import { DistanceCuller } from './culling';
 
 /** Altura do chão em (x, z). Definida em buildWorld a partir do relevo real. */
@@ -271,7 +274,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const cemiterio = Cemiterio.find(map); // Cemitério Santa Cruz
   const escola = Escola.find(map); // muro da E. E. Carlos Sampaio Filho (quarteirão inteiro)
   // prédios feitos à mão a partir das fotos de exemplos/
-  const marcos = [Matriz.find(map), Nac.find(map), Esquina.find(map), Terminal.find(map), Prefeitura.find(map), Clube.find(map), GeneralCar.find(map), Penasoft.find(map), Saikoo.find(map)].filter((m) => m !== null);
+  const marcos = [Matriz.find(map), Nac.find(map), Esquina.find(map), Terminal.find(map), Prefeitura.find(map), Clube.find(map), GeneralCar.find(map), Penasoft.find(map), Saikoo.find(map), PoupeJa.find(map), CasaGrade.find(map), BigMart.find(map)].filter((m) => m !== null);
   // ruas, calçadas, prédios etc. assentam no relevo sem os canais; a física e o carro usam heightAt (com canais)
   H = (x, z) => terrain.baseAt(x, z);
   hole = channels.mask(map.radius + 600);
@@ -362,9 +365,17 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   }
   // canais (Córrego Maria Chica etc.): taludes, fundo, fio de água e muros de cabeceira nos bueiros
   const canalC = new Chunked();
-  for (const pc of channels.pieces) canal(canalC, waterC, pc);
+  const canalGrassC = new Chunked();
+  for (const pc of channels.pieces)
+    for (const g of canal(canalC, canalGrassC, waterC, pc)) {
+      const yaw = Math.atan2(g.ux, g.uz);
+      physics.createCollider(RAPIER.ColliderDesc.cuboid(0.12, g.h / 2, g.len / 2).setTranslation(g.x, g.y + g.h / 2, g.z)
+        .setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }));
+    }
   const slab = { ...tex.slab, map: tex.slab.map.clone() };
   addFlat(scene, canalC, 0, slab, undefined, false);
+  const bankGrass = { ...tex.grass, map: tex.grass.map.clone() };
+  addFlat(scene, canalGrassC, 0, bankGrass, undefined, false);
   addFlat(scene, waterC, 2, undefined, undefined, false);
   // calçada, meio-fio e asfalto não gravam profundidade: cada camada pinta por cima da anterior
   // (só o chão e o que está na frente escondem), então faixas sobrepostas não piscam
@@ -472,6 +483,28 @@ export function buildWorld(map: MapData, scene: THREE.Scene, physics: RAPIER.Wor
   const trunkMat = new THREE.MeshLambertMaterial({ color: '#6b4a32' });
   const crownMat = new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true });
   const greens = ['#3f6b2f', '#4a7a34', '#557f3a', '#3a5f2c', '#62873f'].map(C);
+  // árvores no canteiro dos canais revestidos (a Maria Chica é arborizada dos dois lados do córrego)
+  {
+    const extra: number[] = [];
+    let seq = 0;
+    for (const pc of channels.pieces) {
+      if (pc.d < 2) continue;
+      let acc = 4;
+      for (let i = 0; i < pc.p.length - 2; i += 2) {
+        const ax = pc.p[i], az = pc.p[i + 1], bx = pc.p[i + 2], bz = pc.p[i + 3];
+        const L = Math.hypot(bx - ax, bz - az) || 1;
+        acc += L;
+        if (acc < 9) continue;
+        acc = 0;
+        const side = seq++ % 2 ? 1 : -1, off = (pc.tw - 0.35) * side;
+        const j = (hash(seq) - 0.5) * 3; // sorteio só ao longo do canal, para não cair no talude
+        const x = bx + (-(bz - az) / L) * off + ((bx - ax) / L) * j, z = bz + ((bx - ax) / L) * off + ((bz - az) / L) * j;
+        if (channels.nearRoad(x, z, 1) || hash(seq + 31) < 0.2) continue; // fora da pista e do meio-fio
+        extra.push(x, z);
+      }
+    }
+    if (extra.length) map.trees = [...map.trees, ...extra];
+  }
   const treeChunks = new Map<string, number[]>();
   for (let i = 0; i < map.trees.length / 2; i++) {
     if (praca?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || noveJulho?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || escola?.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]) || marcos.some((m) => m.blocksTree(map.trees[i * 2], map.trees[i * 2 + 1]))) continue;
@@ -645,17 +678,33 @@ function addFlat(scene: THREE.Scene, c: Chunked, layer: number, detail?: DetailT
   }
 }
 
-const CANAL = { lip: C('#cfcac0'), concrete: C('#a29e94'), earth: C('#7b7150'), bottom: C('#5e5646'), water: C('#5b7a70'), pipe: C('#141414') };
+const CANAL = {
+  lip: C('#cfcac0'), concrete: C('#a29e94'), earth: C('#7b7150'), bottom: C('#5e5646'), water: C('#5b7a70'), pipe: C('#141414'),
+  grass: C('#8f9a63'), rail: C('#ecebe6'), railRed: C('#b3322b'),
+};
+/** Trecho de mureta de proteção (para o colisor): centro, direção, comprimento e altura. */
+export interface RailSeg { x: number; y: number; z: number; ux: number; uz: number; len: number; h: number }
 
-/** Seção trapezoidal do canal ao longo do trecho, com borda de concreto, fio de água e muros nas pontas. */
-function canal(b: Tris, w: Tris, pc: Piece) {
+/**
+ * Canal ao longo do trecho (seção de canalSection), fio de água e muros nas pontas.
+ * Canal revestido: taludes de grama (em `grass`), mureta e paredes de concreto, e grade branca e vermelha
+ * na beira da rua onde o córrego passa por baixo (como na Maria Chica). Devolve as grades, para os colisores.
+ */
+function canal(b: Tris, grass: Tris, w: Tris, pc: Piece): RailSeg[] {
   const p = pc.p, n = p.length / 2;
   const concrete = /* canal urbano revestido */ pc.d >= 2;
-  const wall = concrete ? CANAL.concrete : CANAL.earth;
-  const LIP = 0.07;
-  // offsets laterais (positivo = esquerda) e profundidade de cada coluna
-  const cols: [number, number][] = [[pc.tw + 0.5, -LIP], [pc.tw, -LIP], [pc.b, pc.d], [-pc.b, pc.d], [-pc.tw, -LIP], [-pc.tw - 0.5, -LIP]];
-  const colColor = [CANAL.lip, wall, CANAL.bottom, wall, CANAL.lip];
+  const LIP = concrete ? 0.02 : 0.07;
+  const half = canalSection(pc).map(([o, d]) => [o, d === 0 ? -LIP : d] as [number, number]);
+  // colunas da seção inteira (positivo = esquerda): borda, metade esquerda, metade direita espelhada, borda
+  const cols: [number, number][] = [[pc.tw + 0.5, -LIP], ...half, ...half.map(([o, d]) => [-o, d] as [number, number]).reverse(), [-pc.tw - 0.5, -LIP]];
+  const iBottom = half.length; // coluna onde começa o fundo (entre iBottom e iBottom+1)
+  // material de cada faixa entre colunas: borda e talude (grama ou concreto), paredes, fundo
+  const band = (k: number): [Tris, THREE.Color] => {
+    if (k === iBottom) return [b, CANAL.bottom];
+    const fromEdge = k < iBottom ? k : cols.length - 2 - k; // 0 = borda, 1 = talude, 2.. = mureta e parede
+    if (!concrete) return fromEdge === 0 ? [b, CANAL.lip] : [b, CANAL.earth];
+    return fromEdge <= 1 ? [grass, CANAL.grass] : [b, CANAL.concrete];
+  };
   const rows: V3[][] = [];
   const water: V3[][] = [];
   for (let i = 0; i < n; i++) {
@@ -670,35 +719,78 @@ function canal(b: Tris, w: Tris, pc: Piece) {
     water.push([[x + nx * ww, wy, z + nz * ww], [x - nx * ww, wy, z - nz * ww]]);
   }
   for (let i = 0; i < n - 1; i++) {
+    const ref: V3 = [(rows[i][iBottom][0] + rows[i][iBottom + 1][0]) / 2, rows[i][iBottom][1] - 50, (rows[i][iBottom][2] + rows[i][iBottom + 1][2]) / 2]; // faces viradas para cima/dentro
     for (let k = 0; k < cols.length - 1; k++) {
-      const ref: V3 = [(rows[i][2][0] + rows[i][3][0]) / 2, rows[i][2][1] - 50, (rows[i][2][2] + rows[i][3][2]) / 2]; // faces viradas para cima/dentro
-      b.triAway(rows[i][k], rows[i][k + 1], rows[i + 1][k + 1], ref, colColor[k]);
-      b.triAway(rows[i][k], rows[i + 1][k + 1], rows[i + 1][k], ref, colColor[k]);
+      // parede vertical: a face aponta para longe da referência, que fica na mesma altura: no eixo para a face
+      // de fora da mureta (que sobe do talude), espelhada para fora para a parede de dentro (que desce ao fundo)
+      const vertical = Math.abs(cols[k][0] - cols[k + 1][0]) < 1e-3;
+      const r2: V3 = vertical ? [ref[0], (rows[i][k][1] + rows[i][k + 1][1]) / 2, ref[2]] : ref;
+      const towards = vertical && (cols[k][1] < cols[k + 1][1]) === (k < iBottom); // parede de dentro
+      const [t, col] = band(k);
+      const R: V3 = towards ? [2 * rows[i][k][0] - r2[0], r2[1], 2 * rows[i][k][2] - r2[2]] : r2;
+      t.triAway(rows[i][k], rows[i][k + 1], rows[i + 1][k + 1], R, col);
+      t.triAway(rows[i][k], rows[i + 1][k + 1], rows[i + 1][k], R, col);
     }
     w.triUp(water[i][0], water[i][1], water[i + 1][1], CANAL.water);
     w.triUp(water[i][0], water[i + 1][1], water[i + 1][0], CANAL.water);
   }
+  const rails: RailSeg[] = [];
   // muros de cabeceira (onde o córrego entra no bueiro sob a rua)
   for (const [end, next] of [[pc.wallA, 1], [pc.wallB, n - 2]] as const) {
     if (!end) continue;
     const r = rows[next === 1 ? 0 : n - 1], inner = rows[next];
+    const L = iBottom, Rr = iBottom + 1;
     // ponto do lado de fora da ponta: as faces do muro ficam viradas para dentro do canal
-    const ref: V3 = [r[2][0] + r[3][0] - (inner[2][0] + inner[3][0]) / 2, r[2][1] + 0.5, r[2][2] + r[3][2] - (inner[2][2] + inner[3][2]) / 2];
+    const ref: V3 = [r[L][0] + r[Rr][0] - (inner[L][0] + inner[Rr][0]) / 2, r[L][1] + 0.5, r[L][2] + r[Rr][2] - (inner[L][2] + inner[Rr][2]) / 2];
     const top = (k: number): V3 => [r[k][0], H(r[k][0], r[k][2]) + LIP, r[k][2]];
-    for (let k = 1; k < 4; k++) {
+    for (let k = 1; k < cols.length - 2; k++) {
       b.triAway(top(k), top(k + 1), r[k + 1], ref, CANAL.concrete);
       b.triAway(top(k), r[k + 1], r[k], ref, CANAL.concrete);
     }
     // boca do bueiro
-    const cx = (r[2][0] + r[3][0]) / 2, cz = (r[2][2] + r[3][2]) / 2, cy = (r[2][1] + r[3][1]) / 2;
+    const cx = (r[L][0] + r[Rr][0]) / 2, cz = (r[L][2] + r[Rr][2]) / 2, cy = (r[L][1] + r[Rr][1]) / 2;
     const dx = cx - ref[0], dz = cz - ref[2], dl = Math.hypot(dx, dz) || 1; // para dentro
     const ox = (dx / dl) * 0.03, oz = (dz / dl) * 0.03;
-    const half = Math.min(0.8, pc.b * 0.8), ph = Math.min(1.1, pc.d - 0.3);
-    const ux = (r[2][0] - r[3][0]) / (Math.hypot(r[2][0] - r[3][0], r[2][2] - r[3][2]) || 1), uz = (r[2][2] - r[3][2]) / (Math.hypot(r[2][0] - r[3][0], r[2][2] - r[3][2]) || 1);
-    const q = (s: number, h: number): V3 => [cx + ux * s * half + ox, cy + h, cz + uz * s * half + oz];
+    const halfW = Math.min(0.8, pc.b * 0.8), ph = Math.min(1.1, pc.d - 0.3);
+    const ul = Math.hypot(r[L][0] - r[Rr][0], r[L][2] - r[Rr][2]) || 1;
+    const ux = (r[L][0] - r[Rr][0]) / ul, uz = (r[L][2] - r[Rr][2]) / ul;
+    const q = (s: number, h: number): V3 => [cx + ux * s * halfW + ox, cy + h, cz + uz * s * halfW + oz];
     b.triAway(q(-1, 0.05), q(1, 0.05), q(1, ph), ref, CANAL.pipe);
     b.triAway(q(-1, 0.05), q(1, ph), q(-1, ph), ref, CANAL.pipe);
+    if (concrete) {
+      // grade de proteção na beira da rua, em cima do muro: palanques brancos, travessa de cima branca, faixa vermelha
+      const ex = r[0][0], ez = r[0][2], fx = r[cols.length - 1][0], fz = r[cols.length - 1][2];
+      const len = Math.hypot(fx - ex, fz - ez), mx = (ex + fx) / 2, mz = (ez + fz) / 2, my = H(mx, mz);
+      const ox2 = (-dx / dl) * 0.12, oz2 = (-dz / dl) * 0.12; // um pouco para o lado da rua
+      const along = (s: number): [number, number] => [mx + ox2 + ux * s, mz + oz2 + uz * s];
+      const box = (s0: number, s1: number, y0: number, y1: number, th: number, col: THREE.Color) => {
+        const [ax, az] = along(s0), [bx, bz] = along(s1);
+        const nX = (dx / dl) * th, nZ = (dz / dl) * th; // espessura (perpendicular à grade)
+        const c4 = (y: number): V3[] => [[ax - nX, y, az - nZ], [bx - nX, y, bz - nZ], [bx + nX, y, bz + nZ], [ax + nX, y, az + nZ]];
+        const lo = c4(my + y0), hi = c4(my + y1);
+        const ctr: V3 = [(ax + bx) / 2, my + (y0 + y1) / 2, (az + bz) / 2];
+        for (let k = 0; k < 4; k++) {
+          const k2 = (k + 1) % 4;
+          b.triAway(lo[k], lo[k2], hi[k2], ctr, col);
+          b.triAway(lo[k], hi[k2], hi[k], ctr, col);
+        }
+        b.triAway(hi[0], hi[1], hi[2], ctr, col);
+        b.triAway(hi[0], hi[2], hi[3], ctr, col);
+      };
+      const H0 = len / 2;
+      box(-H0, H0, -0.05, 0.25, 0.12, CANAL.rail); // base de concreto
+      box(-H0, H0, 0.82, 0.92, 0.07, CANAL.rail); // travessa de cima
+      box(-H0, H0, 0.45, 0.6, 0.04, CANAL.railRed); // faixa vermelha
+      const posts = Math.max(2, Math.round(len / 1.6) + 1);
+      for (let k = 0; k < posts; k++) {
+        const s = -H0 + (len * k) / (posts - 1);
+        box(s - 0.08, s + 0.08, 0.2, 0.95, 0.09, CANAL.rail);
+      }
+      const [cxr, czr] = along(0);
+      rails.push({ x: cxr, y: my, z: czr, ux, uz, len, h: 0.95 });
+    }
   }
+  return rails;
 }
 
 /** Subdivide uma polilinha para que nenhum trecho passe de maxLen metros (para seguir o relevo). */

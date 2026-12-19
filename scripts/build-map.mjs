@@ -259,6 +259,11 @@ function overtureInfo(props, ring) {
   return { kind, h: Math.min(h, 120), area };
 }
 
+// prédios que existem nos dados do Overture mas não na rua de verdade: descarta o contorno que contém o ponto
+const BUILDINGS_EXCLUDED = [
+  { lat: -21.41595, lon: -50.07862 }, // casinha fantasma na R. Dr. Ramalho Franco, ao lado da prefeitura
+].map((e) => project(e.lat, e.lon));
+
 if (useOverture) {
   buildings.length = 0; // a Overture já inclui os prédios do OSM (conflacionados)
   let squared = 0;
@@ -273,6 +278,7 @@ if (useOverture) {
       ring.pop(); // GeoJSON repete o 1º ponto
       ring = simplifyRing(ring);
       if (ring.length < 3 || Math.abs(signedArea(ring)) < 6) continue;
+      if (BUILDINGS_EXCLUDED.some(([ex, ez]) => pointInPoly(ex, ez, ring))) continue;
       const info = overtureInfo(f.properties, ring);
       // casas quase retangulares viram retângulos perfeitos -> ganham telhado de duas águas
       if (info.kind === 'house' && ring.length > 4) {
@@ -480,6 +486,13 @@ const freeAhead = (x, z, nx, nz, host, max = 20) => {
   return max;
 };
 
+// lugares que existem nos dados do Overture mas não na rua de verdade (nome + coordenada aproximada)
+const PLACES_EXCLUDED = [
+  { name: 'Shell', lat: -21.41595, lon: -50.07858 }, // R. Dr. Ramalho Franco, ao lado da prefeitura: não há posto ali
+];
+const excludedPlace = (name, x, z) =>
+  PLACES_EXCLUDED.some((e) => { const [ex, ez] = project(e.lat, e.lon); return e.name === name && Math.hypot(x - ex, z - ez) < 30; });
+
 const places = [];
 if (existsSync(PLACES_FILE)) {
   const raw = (await readFile(PLACES_FILE, 'utf8')).split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
@@ -490,6 +503,7 @@ if (existsSync(PLACES_FILE)) {
     if (!name || f.geometry.type !== 'Point') continue;
     const [lon, lat] = f.geometry.coordinates;
     const [x, z] = project(lat, lon);
+    if (excludedPlace(name, x, z)) continue;
     const t = placeType(f.properties.taxonomy?.primary ?? f.properties.basic_category ?? '');
 
     // prédio que contém o ponto, ou o mais próximo em até 25 m
