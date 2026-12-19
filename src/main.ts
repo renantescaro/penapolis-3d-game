@@ -300,6 +300,24 @@ async function main() {
   let aerial = false; // tecla C: câmera aérea para ver o mapa
   input.on('KeyC', () => (aerial = !aerial));
 
+  // tecla P (oculta, de desenvolvimento): mostra as coordenadas de onde o jogador está; ao abrir, copia o texto
+  const coordEl = document.createElement('div');
+  coordEl.style.cssText = 'position:absolute;right:20px;top:50%;transform:translateY(-50%);display:none;z-index:4;'
+    + 'font:600 14px/1.5 ui-monospace,monospace;background:#000c;color:#fff;padding:8px 12px;border-radius:6px;white-space:pre;user-select:text';
+  document.body.appendChild(coordEl);
+  const cosLat = Math.cos((map.center.lat * Math.PI) / 180);
+  const coordText = () => {
+    const { x, z } = carPt();
+    const lat = map.center.lat - z / 110540, lon = map.center.lon + x / (111320 * cosLat);
+    const rumo = ((Math.atan2(fwd.x, -fwd.z) * 180) / Math.PI + 360) % 360;
+    return `x ${x.toFixed(1)}  z ${z.toFixed(1)}\n${lat.toFixed(6)}, ${lon.toFixed(6)}\nrumo ${Math.round(rumo)}°\n${world.streetAt(x, z) || '—'}`;
+  };
+  input.on('KeyP', () => {
+    const open = coordEl.style.display === 'none';
+    coordEl.style.display = open ? 'block' : 'none';
+    if (open) { coordEl.textContent = coordText(); navigator.clipboard?.writeText(coordEl.textContent).catch(() => {}); }
+  });
+
   // distância de visão fixa: 300 m (casas, árvores e marcos até 230 m; além disso só ruas e chão, na névoa)
   const VIEW_FAR = 300;
   const HOUSES = 230;
@@ -411,6 +429,7 @@ async function main() {
       const nowT = performance.now();
       if (nowT - fpsClock > 1000) { fpsEl.textContent = `${Math.round((frames * 1000) / (nowT - fpsClock))} FPS · ${renderer.info.render.calls} draws`; frames = 0; fpsClock = nowT; }
       streetEl.textContent = world.streetAt(p.x, p.z) || '—';
+      if (coordEl.style.display !== 'none') coordEl.textContent = coordText();
       if (nav.dest) {
         const d = nav.remainingDistance(carPt());
         navEl.textContent = nav.route ? `Destino · ${d >= 1000 ? (d / 1000).toFixed(1).replace('.', ',') + ' km' : Math.round(d / 10) * 10 + ' m'}` : 'Recalculando rota...';
