@@ -397,6 +397,7 @@ function buildAnimated(name, cfg, gltf) {
     if (k === 'walk' || k === 'run') clips[k].stride = +((hi - lo) * 2 * (k === 'run' ? (cfg.kind === 'dog' ? 1.8 : 1.35) : 1)).toFixed(3);
   }
 
+  const head = cfg.kind === 'person' ? sk.bones.indexOf(B('Head')) : -1;
   if (cfg.kind === 'person') {
     const L = (n) => ({ up: B(`UpperLeg${n}`), lo: B(`LowerLeg${n}`), foot: B(`Foot${n}`), arm: B(`UpperArm${n}`), fore: B(`LowerArm${n}`), palm: B(`Palm${n}`) });
     const R = L('R'), Lf = L('L');
@@ -423,12 +424,18 @@ function buildAnimated(name, cfg, gltf) {
         moveWorld(l.foot, l.lo.localToWorld(ends[i].clone()));
         l.foot.quaternion.copy(l.foot.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(footQ[i]));
         l.foot.updateMatrixWorld(true);
-        ik(l.arm, l.fore, () => wp(l.palm), V(o.hand[0] - 0.05, o.hand[1] - 0.005, o.hand[2] * side), V(-0.5, -0.7, 0.8 * side));
-        // mão segue para a frente, segurando o guidão
-        const fing = B(`MiddleHand${i ? 'L' : 'R'}`);
-        aim(l.palm, wp(fing).sub(wp(l.palm)), V(1, -0.35, 0));
       });
+      arms(o.hand, o.palm);
     };
+    /** braços por cinemática inversa: hand = [x, y, z] espelhado nos dois lados, ou (lado) => [x, y, z] */
+    const arms = (hand, palm) => [R, Lf].forEach((l, i) => {
+      const side = i ? -1 : 1, h = typeof hand === 'function' ? hand(side) : [hand[0], hand[1], hand[2] * side];
+      ik(l.arm, l.fore, () => wp(l.palm), V(h[0] - 0.05, h[1] - 0.005, h[2]), V(-0.5, -0.7, 0.8 * side));
+      // mão segue para a frente, segurando o guidão
+      const fing = B(`MiddleHand${i ? 'L' : 'R'}`);
+      aim(l.palm, wp(fing).sub(wp(l.palm)), palm ? palm(side) : V(1, -0.35, 0));
+    });
+    const standing = () => { for (const [x, p, q] of rest) { x.position.copy(p); x.quaternion.copy(q); } root.updateMatrixWorld(true); };
     if (!cfg.noRide) {
     const m = ride.moto, k = ride.bike;
     clips.moto = { start: frames.length, n: 1, dur: 1, loop: true };
@@ -458,9 +465,58 @@ function buildAnimated(name, cfg, gltf) {
       snap();
     }
     outer.remove(root);
+
+    // ---------- bar ----------
+    // sentado na cadeira (quadril a 0,55 m), mãos na mesa; "drink" leva o copo da mão direita à boca
+    const chair = { seat: [-0.02, 0.55] }, feet = () => [0.42, 0, 0.15];
+    const onTable = (side) => [0.36, 0.8, side * 0.2];
+    sit({ ...chair, hand: onTable }, 0.08, feet);
+    const hb = new THREE.Box3(), hm = skinMat(head), hq = V();
+    for (const t of tris) for (const v of t) if (v.b0 === head && v.w0 > 0.9) hb.expandByPoint(hq.copy(v.p).applyMatrix4(hm));
+    const mouth = V(hb.max.x + 0.02, hb.min.y + (hb.max.y - hb.min.y) * 0.3, 0);
+    const smooth = (u) => u * u * (3 - 2 * u);
+    const ND = 48;
+    clips.drink = { start: frames.length, n: ND, dur: 6, loop: true };
+    for (let f = 0; f < ND; f++) {
+      const t = f / ND, up = t < 0.12 ? smooth(t / 0.12) : t < 0.3 ? 1 : t < 0.42 ? 1 - smooth((t - 0.3) / 0.12) : 0;
+      const a = V(...onTable(1)), b = V(mouth.x + 0.01, mouth.y - 0.06, mouth.z + 0.05), h = a.lerp(b, up);
+      sit({ ...chair, hand: (side) => (side > 0 ? h.toArray() : onTable(side)), palm: (side) => (side > 0 ? V(1 - up * 0.7, -0.35 + up * 0.2, -up * 0.9) : V(1, -0.35, 0)) }, 0.08 - up * 0.1, feet);
+      snap();
+    }
+    // "eat": garfadas do prato à boca, mais rápidas e curtas que o gole
+    const NE = 32;
+    clips.eat = { start: frames.length, n: NE, dur: 3.2, loop: true };
+    const plate = (side) => [0.38, 0.79, side * 0.14];
+    for (let f = 0; f < NE; f++) {
+      const t = f / NE, up = t < 0.18 ? smooth(t / 0.18) : t < 0.3 ? 1 : t < 0.48 ? 1 - smooth((t - 0.3) / 0.18) : 0;
+      const a = V(...plate(1)), b = V(mouth.x + 0.03, mouth.y - 0.03, mouth.z + 0.04), h = a.lerp(b, up);
+      sit({ ...chair, hand: (side) => (side > 0 ? h.toArray() : [0.36, 0.79, -0.18]), palm: (side) => (side > 0 ? V(1 - up * 0.6, -0.5 + up * 0.5, -up * 0.8) : V(1, -0.35, 0)) }, 0.12 - up * 0.08, feet);
+      snap();
+    }
+    // churrasqueiro, em pé atrás da churrasqueira (grelha a ~0,95 m): a direita vira os espetos, a esquerda abana o carvão
+    const NG = 24;
+    clips.grill = { start: frames.length, n: NG, dur: 2.4, loop: true };
+    for (let f = 0; f < NG; f++) {
+      const t = f / NG, a = t * Math.PI * 2;
+      standing();
+      rotateWorld(B('Abdomen'), new THREE.Quaternion().setFromAxisAngle(Z, -0.18));
+      arms((side) => (side > 0 ? [0.42, 1.0 + 0.03 * Math.sin(a * 2), 0.12 + 0.14 * Math.sin(a)] : [0.34, 1.05 + 0.1 * Math.sin(a * 4), -0.3]),
+        (side) => (side > 0 ? V(1, -0.2, 0) : V(0.6, -0.8 * Math.cos(a * 4), 0)));
+      snap();
+    }
+    // barbeiro, em pé atrás da cadeira (cabeça do cliente ~0,5 m à frente, a ~1,25 m): a direita corta com a tesoura, a esquerda penteia
+    const NC = 24;
+    clips.cut = { start: frames.length, n: NC, dur: 2.4, loop: true };
+    for (let f = 0; f < NC; f++) {
+      const t = f / NC, a = t * Math.PI * 2;
+      standing();
+      rotateWorld(B('Abdomen'), new THREE.Quaternion().setFromAxisAngle(Z, -0.22));
+      arms((side) => (side > 0 ? [0.4 + 0.03 * Math.sin(a * 6), 1.3 + 0.06 * Math.sin(a), 0.1 + 0.05 * Math.cos(a)] : [0.38, 1.36 - 0.08 * Math.sin(a * 2), -0.12]),
+        (side) => (side > 0 ? V(0.5, 0.4 + 0.3 * Math.sin(a * 6), 0.5) : V(0.3, -0.2, 1)));
+      snap();
+    }
   }
 
-  const head = cfg.kind === 'person' ? sk.bones.indexOf(B('Head')) : -1;
   // empunhadura da mão direita na pose de origem (espaço da malha): o taco sai do punho pelo lado do polegar,
   // perpendicular ao antebraço; assim ele acompanha a mão em todas as animações (a espada do SwordSlash vira tacada)
   let grip = null;
@@ -529,6 +585,46 @@ function withBat(tris, grip) {
   return out;
 }
 
+/**
+ * Objeto de revolução preso à mão direita, ao longo do eixo do polegar (como o taco).
+ * prof: [distância do punho (m), raio (m), cor do trecho até o próximo ponto]; começa e termina com raio 0.
+ */
+function withProp(tris, grip, prof) {
+  const u = grip.unit, out = tris.slice(), a = grip.axis, side = Math.abs(a.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0);
+  const e1 = side.clone().cross(a).normalize(), e2 = a.clone().cross(e1).normalize(), SEG = 10;
+  const ring = (d, r, dr) => Array.from({ length: SEG }, (_, k) => {
+    const t = (k / SEG) * Math.PI * 2, n = e1.clone().multiplyScalar(Math.cos(t)).addScaledVector(e2, Math.sin(t));
+    return { p: grip.at.clone().addScaledVector(a, d * u).addScaledVector(n, r * u), n: r ? n.clone().addScaledVector(a, -dr).normalize() : a.clone().multiplyScalar(-dr || 1) };
+  });
+  const vtx = (q, c) => ({ p: q.p, n: q.n, c, slot: 0, b0: grip.bone, b1: grip.bone, w0: 1 });
+  for (let i = 0; i + 1 < prof.length; i++) {
+    const [d0, r0, c] = prof[i], [d1, r1] = prof[i + 1];
+    if (d0 === d1 && r0 === r1) continue;
+    const dr = d0 === d1 ? Math.sign(r0 - r1) : (r1 - r0) / Math.abs(d1 - d0) * 0.5; // tampa: normal ao longo do eixo
+    const A = ring(d0, r0, d0 === d1 ? dr : dr), Bq = ring(d1, r1, d0 === d1 ? dr : dr);
+    for (let k = 0; k < SEG; k++) {
+      const k2 = (k + 1) % SEG;
+      out.push([vtx(A[k], c), vtx(Bq[k], c), vtx(Bq[k2], c)], [vtx(A[k], c), vtx(Bq[k2], c), vtx(A[k2], c)]);
+    }
+  }
+  return out;
+}
+// copo americano de cerveja (a espuma fica do lado do polegar, para cima)
+const BEER = [220, 150, 36], FOAM = [250, 246, 232];
+const CUP = [[-0.05, 0, BEER], [-0.05, 0.026, BEER], [0.028, 0.031, FOAM], [0.045, 0.032, FOAM], [0.045, 0, FOAM]];
+// espeto de churrasco: palito com três pedaços de carne
+const STICK = [196, 170, 120], MEAT = [120, 62, 34];
+const SKEWER = [[-0.06, 0, STICK], [-0.06, 0.005, STICK],
+  ...[0.12, 0.19, 0.26].flatMap((d) => [[d, 0.005, MEAT], [d, 0.022, MEAT], [d + 0.055, 0.022, STICK], [d + 0.055, 0.005, STICK]]),
+  [0.4, 0.004, STICK], [0.4, 0, STICK]];
+
+// tesoura de barbeiro: duas lâminas finas de aço
+const STEEL = [200, 205, 212], RING = [30, 30, 30];
+const SCISSORS = [[-0.03, 0, RING], [-0.03, 0.016, RING], [0, 0.016, STEEL], [0, 0.008, STEEL], [0.11, 0.002, STEEL], [0.11, 0, STEEL]];
+
+// garfo: cabo fino e a ponta mais larga
+const FORK = [[-0.04, 0, STEEL], [-0.04, 0.006, STEEL], [0.1, 0.004, STEEL], [0.11, 0.011, STEEL], [0.15, 0.011, STEEL], [0.15, 0, STEEL]];
+
 // ---------- tudo ----------
 const TARGET = { person: [2200, 330], dog: [2200, 300], car: [4200, 560], moto: [2200, 420], bike: [5800, 420] };
 const header = { slots: SLOTS, models: {} };
@@ -551,6 +647,14 @@ for (const name of order) {
     if (name === 'man') {
       emit('biker', 'person', withHelmet(r.tris, r.head), r.meta);
       emit('brute', 'person', withBat(r.tris, r.grip), r.meta);
+      emit('drinker', 'person', withProp(r.tris, r.grip, CUP), r.meta);
+      emit('griller', 'person', withProp(r.tris, r.grip, SKEWER), r.meta);
+      emit('barber', 'person', withProp(r.tris, r.grip, SCISSORS), r.meta);
+      emit('eater', 'person', withProp(r.tris, r.grip, FORK), r.meta);
+    }
+    if (name === 'woman') {
+      emit('drinkerW', 'person', withProp(r.tris, r.grip, CUP), r.meta);
+      emit('eaterW', 'person', withProp(r.tris, r.grip, FORK), r.meta);
     }
   } else {
     const r = buildVehicle(name, cfg, gltf, sample);

@@ -7,7 +7,7 @@ import * as THREE from 'three';
  * O arquivo public/models/models.bin é gerado por scripts/build-models.mjs.
  * +X = frente, y = 0 no chão.
  */
-export type CrowdName = 'man' | 'woman' | 'dress' | 'biker' | 'brute' | 'shiba' | 'husky' | 'sedan' | 'hatch' | 'suv' | 'pickup' | 'moto' | 'bike';
+export type CrowdName = 'man' | 'woman' | 'dress' | 'biker' | 'brute' | 'drinker' | 'drinkerW' | 'griller' | 'barber' | 'eater' | 'eaterW' | 'shiba' | 'husky' | 'sedan' | 'hatch' | 'suv' | 'pickup' | 'moto' | 'bike';
 export type SlotColors = Partial<Record<'body' | 'shirt' | 'pants' | 'skin' | 'hair' | 'coat' | 'coat2', THREE.Color>>;
 export interface Clip { start: number; n: number; dur: number; loop: boolean; stride?: number; gear?: number; side?: number }
 type Chunk = [number, number];

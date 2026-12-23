@@ -14,6 +14,9 @@ import { BigMap } from './bigMap';
 import { Census } from './census';
 import { Traffic, Pedestrians, type Parked } from './traffic';
 import { CAR_MODELS, ModelKit, View } from './crowd';
+import { Bars } from './bars';
+import { Barbers } from './barbers';
+import { Restaurants } from './restaurants';
 import { Radio } from './radio';
 import { Sfx, type CarState, type ImpactKind } from './sfx';
 import { setupTouch } from './touch';
@@ -121,9 +124,15 @@ async function main() {
   const traffic = new Traffic(map, scene, physics, world.heightAt, census, kit);
   const peds = new Pedestrians(map, scene, world.heightAt, census, kit);
   peds.traffic = traffic;
+  // botecos: mesas na calçada, gente bebendo e churrasqueiro
+  const bars = new Bars(world.places.list, scene, physics, world.heightAt, kit);
+  // barbearias: salão de portas abertas, poste listrado e o barbeiro cortando cabelo
+  const barbers = new Barbers(world.places.list, scene, physics, world.heightAt, kit);
+  // restaurantes, lanchonetes, pizzarias, sorveterias: abertos, com mesas na calçada e gente comendo
+  const restaurants = new Restaurants(world.places.list, scene, physics, world.heightAt, kit);
   const view3d = new View();
   if (import.meta.env.DEV) {
-    (window as unknown as Record<string, unknown>).__city = { get car() { return car; }, get foot() { return foot; }, get garages() { return garages; }, traffic, peds, get rage() { return rage; }, scene, camera, renderer, physics, RAPIER, get sfx() { return sfx; } };
+    (window as unknown as Record<string, unknown>).__city = { get car() { return car; }, get foot() { return foot; }, get garages() { return garages; }, traffic, peds, bars, barbers, restaurants, get rage() { return rage; }, scene, camera, renderer, physics, RAPIER, get sfx() { return sfx; } };
     // atalho de depuração: __tp(x, z, yaw) teleporta o carro
     (window as unknown as Record<string, unknown>).__tp = (x: number, z: number, yaw = 0) => {
       car.body.setTranslation({ x, y: world.heightAt(x, z) + 1.2, z }, true);
@@ -371,6 +380,9 @@ async function main() {
       view3d.from(camera);
       peds.update(dt, player, view3d);
       traffic.update(dt, player, peds.list, view3d);
+      bars.update(dt, player.x, player.z, view3d);
+      barbers.update(dt, player.x, player.z, view3d);
+      restaurants.update(dt, player.x, player.z, view3d);
       rage.update(dt, view3d);
       foot.update(dt, input, view3d);
       garages.update(foot.mode === 'car');

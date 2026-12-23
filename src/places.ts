@@ -26,11 +26,40 @@ const GENERIC: Style[] = [
   { bg: '#00838f', fg: '#ffffff' }, { bg: '#263238', fg: '#ffffff' }, { bg: '#fafafa', fg: '#1d3557' },
   { bg: '#ad1457', fg: '#ffffff' },
 ];
+/** Bar, boteco ou pub (pelo nome: o mapa não separa esse tipo). "Barbearia" não conta. */
+export const isBar = (p: Place) => p.t === PT.generic && /(^|[\s.'"&-])(bar|boteco|pub)($|[\s.'"&-])/i.test(p.n);
+const fold = (n: string) => n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export type FoodKind = 'pizza' | 'lanche' | 'sushi' | 'acai' | 'doce' | 'prato';
+/** Restaurante, lanchonete, pizzaria, sorveteria... (pelo nome); null se não for. Bares ficam de fora. */
+export function foodKind(p: Place): FoodKind | null {
+  if (p.t !== PT.generic || isBar(p)) return null;
+  const s = fold(p.n);
+  if (/planejad|moveis|marcenar|utilidades|embalage|distribuidora|racoes|salao|beleza|moda|infantil|cosmet|roupa/.test(s)) return null;
+  if (/pizz/.test(s)) return 'pizza';
+  if (/sushi|japones|temaki|oriental|yakisoba/.test(s)) return 'sushi';
+  if (/acai|sorvet|gelat|picole|milk ?shake/.test(s)) return 'acai';
+  if (/lanche|burger|hamburg|hot ?dog|pastel|esfih|salgad|food|espetinho|crepe|tapioca/.test(s)) return 'lanche';
+  if (/doce|confeit|bolo|brigadeir|cafeteria|^cafe |coffee|bomboni|chocolat/.test(s)) return 'doce';
+  if (/restaurante|marmit|churrasc|cozinha|\bgrill\b|self.?service|comida|cantina|bistro|steak|refeic|galeto|frango|peixaria/.test(s)) return 'prato';
+  return null;
+}
+/** Barbearia (pelo nome). */
+export const isBarber = (p: Place) => p.t === PT.generic && /barbearia|barber|^gui cortes$/i.test(p.n);
+const BARBER_STYLE: Style[] = [{ bg: '#111111', fg: '#f5f5f5' }, { bg: '#1d2b4f', fg: '#ffffff' }, { bg: '#7a1f1f', fg: '#ffffff' }];
+// placas de boteco: cores de cerveja
+const BAR_STYLE: Style[] = [
+  { bg: '#ffcc00', fg: '#b71c1c' }, { bg: '#b71c1c', fg: '#ffe082' }, { bg: '#1b5e20', fg: '#fff8e1' }, { bg: '#0d47a1', fg: '#ffcc00' },
+];
+export function nameHash(n: string) {
+  let h = 0;
+  for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
+  return h;
+}
 function styleOf(p: Place): Style {
   if (TYPE_STYLE[p.t]) return TYPE_STYLE[p.t];
-  let h = 0;
-  for (let i = 0; i < p.n.length; i++) h = (h * 31 + p.n.charCodeAt(i)) >>> 0;
-  return GENERIC[h % GENERIC.length];
+  const h = nameHash(p.n);
+  if (isBarber(p)) return BARBER_STYLE[h % BARBER_STYLE.length];
+  return isBar(p) ? BAR_STYLE[h % BAR_STYLE.length] : GENERIC[h % GENERIC.length];
 }
 
 /** Desenha a placa no canvas. O texto é comprimido/esticado na horizontal para não deformar no painel w x 0,8 m. */
@@ -89,7 +118,7 @@ function drawSign(ctx: CanvasRenderingContext2D, name: string, w: number, s: Sty
 }
 
 /** Acumula peças (geometrias transformadas e coloridas) para virar uma única malha. */
-class Props {
+export class Props {
   private geos: THREE.BufferGeometry[] = [];
   add(g: THREE.BufferGeometry, color: THREE.ColorRepresentation, m: THREE.Matrix4) {
     const geo = (g.index ? g.toNonIndexed() : g.clone()).applyMatrix4(m);
@@ -110,10 +139,10 @@ class Props {
   }
 }
 
-type H = (x: number, z: number) => number;
+export type H = (x: number, z: number) => number;
 
 /** Referencial local de um lugar: origem no chão da fachada, +Z = para fora (rua), +X = ao longo da fachada. */
-function frame(p: Place, H: H, physics: RAPIER.World, solid: Props, glow: Props) {
+export function frame(p: Place, H: H, physics: RAPIER.World, solid: Props, glow: Props) {
   const ca = Math.cos(p.a), sa = Math.sin(p.a);
   const toW = (lx: number, lz: number): [number, number] => [p.x + lx * ca + lz * sa, p.z - lx * sa + lz * ca];
   const m4 = new THREE.Matrix4(), rot = new THREE.Matrix4();
@@ -137,8 +166,8 @@ function frame(p: Place, H: H, physics: RAPIER.World, solid: Props, glow: Props)
   return { put, collideBox, collideCyl, g0 };
 }
 
-const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-const cyl = (r: number, h: number, seg = 8) => new THREE.CylinderGeometry(r, r, h, seg);
+export const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+export const cyl = (r: number, h: number, seg = 8) => new THREE.CylinderGeometry(r, r, h, seg);
 
 function church(p: Place, map: MapData, f: ReturnType<typeof frame>, H: H) {
   const { put } = f;
